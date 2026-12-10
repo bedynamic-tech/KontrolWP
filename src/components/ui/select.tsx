@@ -2,6 +2,7 @@ import * as React from "react"
 import { Select as PanelSelect } from "panelui-web/select"
 
 import { cn } from "@/lib/utils"
+import { useDialogPortalContainer } from "@/components/ui/dialog"
 
 /*
  * A dropdown of options: PanelUI's Select (panelui-web/select) behind the shape
@@ -72,6 +73,8 @@ function Select({
     label: option.label,
   }))
   const current = String(value)
+  // In a dialog, the list opens inside it, where the dialog's focus trap lets it be used.
+  const container = useDialogPortalContainer()
 
   return (
     <PanelSelect
@@ -106,7 +109,7 @@ function Select({
             ))}
         </span>
       </PanelSelect.Trigger>
-      <PanelSelect.Content>
+      <PanelSelect.Content container={container ?? undefined}>
         {listed.map((option) => (
           <PanelSelect.Item
             key={option.value}

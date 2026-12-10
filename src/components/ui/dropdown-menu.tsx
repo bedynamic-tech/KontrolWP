@@ -1,6 +1,8 @@
 import * as React from "react"
 import { Menu } from "panelui-web/menu"
 
+import { useDialogPortalContainer } from "@/components/ui/dialog"
+
 /*
  * The app's dropdown menus are PanelUI's Menu (panelui-web/menu). These keep
  * the names the app already uses, and `asChild`, which hands the child to
@@ -27,7 +29,9 @@ function DropdownMenuContent({
   align = "end",
   ...props
 }: React.ComponentProps<typeof Menu.Content>) {
-  return <Menu.Content align={align} {...props} />
+  // In a dialog, the menu opens inside it, where the dialog's focus trap lets it be used.
+  const container = useDialogPortalContainer()
+  return <Menu.Content align={align} container={container ?? undefined} {...props} />
 }
 
 function DropdownMenuItem({

@@ -52,23 +52,54 @@ function isTouchScreen() {
   return typeof window !== "undefined" && window.matchMedia("(pointer: coarse), (max-width: 639px)").matches
 }
 
+/*
+ * A dialog traps focus inside itself. PanelUI's dropdowns open their lists in a
+ * portal, which by default sits at the end of the page, outside the dialog: the
+ * trap pulled focus back the moment a list opened, and the list closed again,
+ * so no dropdown in a dialog could be used. Inside a dialog, the dropdowns put
+ * their lists in the dialog instead, from this context.
+ */
+const DialogPortalContainer = React.createContext<HTMLElement | null>(null)
+
+/** The open dialog a dropdown sits in, for its list to open inside; null outside a dialog. */
+function useDialogPortalContainer() {
+  return React.useContext(DialogPortalContainer)
+}
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
   fullScreenOnMobile = false,
   onOpenAutoFocus,
+  onEscapeKeyDown,
+  ref,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   /** Fill the screen below the sm breakpoint, scrolling as one page. */
   fullScreenOnMobile?: boolean
 }) {
+  const [container, setContainer] = React.useState<HTMLDivElement | null>(null)
+  const setRefs = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      setContainer(node)
+      if (typeof ref === "function") ref(node)
+      else if (ref) ref.current = node
+    },
+    [ref]
+  )
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        ref={setRefs}
+        onEscapeKeyDown={(event) => {
+          onEscapeKeyDown?.(event)
+          // Escape in an open dropdown list closes the list, not the dialog.
+          if (container?.querySelector("[data-base-ui-portal] [data-open]")) event.preventDefault()
+        }}
         onOpenAutoFocus={(event) => {
           onOpenAutoFocus?.(event)
           // On a touch screen, focus the dialog itself so screen readers still land in it, but no text box.
@@ -77,15 +108,19 @@ function DialogContent({
             event.currentTarget instanceof HTMLElement && event.currentTarget.focus({ preventScroll: true })
           }
         }}
+        // Centered with margins, not a translate: a transform would offset the
+        // dropdown lists that open inside the dialog.
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 overflow-y-auto -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed inset-0 z-50 m-auto grid h-fit max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] overflow-y-auto gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
           fullScreenOnMobile &&
-            "max-sm:inset-0 max-sm:flex max-sm:flex-col max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:overflow-y-auto max-sm:rounded-none max-sm:ring-0 max-sm:pt-[max(1rem,var(--app-inset-top))] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
+            "max-sm:m-0 max-sm:flex max-sm:flex-col max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:overflow-y-auto max-sm:rounded-none max-sm:ring-0 max-sm:pt-[max(1rem,var(--app-inset-top))] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
         )}
         {...props}
       >
-        {children}
+        <DialogPortalContainer.Provider value={container}>
+          {children}
+        </DialogPortalContainer.Provider>
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button
@@ -187,4 +222,5 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  useDialogPortalContainer,
 }
