@@ -124,7 +124,7 @@ async function call(
     throw new CloudwaysError("Cloudways did not accept the access token. It may have expired or been revoked.", 400);
   }
   if (res.status === 403) {
-    throw new CloudwaysError(`The Cloudways access token is not allowed to use ${method} ${path.replace(/\/\d+$/, "")}.`, 400);
+    throw new CloudwaysError(`The Cloudways access token is not allowed to use ${method} ${path.replace(/^(\/operation)\/.*/, "$1")}.`, 400);
   }
   if (res.status === 429) throw new CloudwaysError("Cloudways is rate limiting requests. Try again in a minute.");
   if (!res.ok || !body || typeof body !== "object") {
@@ -187,7 +187,7 @@ export async function startCloudwaysAction(
   return text(body.operation_id) || null;
 }
 
-/** `is_completed` is "0" while an operation runs and "1" once it worked, or a boolean; anything else is a failure. */
+/** An operation id may hold letters and dashes, not only digits. `is_completed` is "0" while an operation runs and "1" once it worked, or a boolean; anything else is a failure. */
 export function operationState(value: unknown): CloudwaysOperation["state"] {
   const flag = String(value).toLowerCase();
   if (flag === "1" || flag === "true") return "done";
@@ -195,7 +195,7 @@ export function operationState(value: unknown): CloudwaysOperation["state"] {
 }
 
 export async function readCloudwaysOperation(token: string, id: string): Promise<CloudwaysOperation> {
-  const body = await call(token, "GET", `/operation/${id}`);
+  const body = await call(token, "GET", `/operation/${encodeURIComponent(id)}`);
   const operation = (body.operation ?? body) as Record<string, unknown>;
   return { state: operationState(operation.is_completed), message: text(operation.message) || text(operation.status) };
 }
