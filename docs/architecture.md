@@ -583,7 +583,9 @@ account. **Restore** asks Cloudways for the application's backups
 (`GET /app/manage/backup`, whose finished operation holds `backup_dates`), then
 restores files and database together (`POST /app/manage/restore`). Cloudways
 keeps the site as it was for 24 hours, which **Undo restore** puts back
-(`POST /app/manage/rollback`). Both ask first.
+(`POST /app/manage/rollback`). Both ask first. `sites.cloudways_restored_at`
+remembers a restore, so **Undo restore** only shows for those 24 hours, and not
+once the restore failed or was undone.
 
 The Domain & SSL tab changes the primary domain (`POST /app/manage/cname`) and
 the aliases (`POST /app/manage/aliases`, always the whole list), and under the

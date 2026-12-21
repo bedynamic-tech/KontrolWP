@@ -676,6 +676,8 @@ export interface SiteHosting {
   app: CloudwaysApp | null;
   /** True when the owner chose the application rather than KontrolWP matching it by domain. */
   chosen: boolean;
+  /** A restore from KontrolWP that Cloudways can still undo, which it can for 24 hours. */
+  can_undo_restore: boolean;
 }
 
 /** Something Cloudways is doing in the background. */

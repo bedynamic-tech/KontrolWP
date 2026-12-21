@@ -100,15 +100,19 @@ import {
   saveCloudflareToken,
 } from "../cloudflare.ts";
 import {
+  canUndoRestore,
   CloudwaysError,
   cloudwaysSettings,
   deleteCloudways,
   findApp,
   listCloudwaysApps,
   loadCloudways,
+  noteRestore,
+  noteUndo,
   readCloudwaysOperation,
   saveCloudwaysFeatures,
   saveCloudwaysToken,
+  settleRestore,
   startCloudwaysAction,
   type CloudwaysConfig,
 } from "../cloudways.ts";
@@ -2247,9 +2251,12 @@ api.get("/cloudways/apps", (c) =>
 );
 
 api.get("/cloudways/operations/:operationId{[A-Za-z0-9_-]+}", (c) =>
-  cloudwaysRequest(c, async ({ token }) =>
-    c.json<CloudwaysOperation>(await readCloudwaysOperation(token, c.req.param("operationId"))),
-  ),
+  cloudwaysRequest(c, async ({ token }) => {
+    const id = c.req.param("operationId");
+    const operation = await readCloudwaysOperation(token, id);
+    await settleRestore(c.env.DB, id, operation.state);
+    return c.json<CloudwaysOperation>(operation);
+  }),
 );
 
 /** A site's application on Cloudways: the one the owner chose, or the one serving its domain. */
@@ -2257,13 +2264,14 @@ async function siteHosting(c: AppContext, token: string): Promise<SiteHosting | 
   const id = siteId(c);
   const site =
     id &&
-    (await c.env.DB.prepare("SELECT url, cloudways_app_id FROM sites WHERE id = ?")
+    (await c.env.DB.prepare("SELECT url, cloudways_app_id, cloudways_restored_at FROM sites WHERE id = ?")
       .bind(id)
-      .first<{ url: string; cloudways_app_id: string | null }>());
+      .first<{ url: string; cloudways_app_id: string | null; cloudways_restored_at: number | null }>());
   if (!site) return null;
   return {
     app: findApp(await listCloudwaysApps(token), site.url, site.cloudways_app_id),
     chosen: !!site.cloudways_app_id,
+    can_undo_restore: canUndoRestore(site.cloudways_restored_at),
   };
 }
 
@@ -2320,13 +2328,19 @@ api.post("/sites/:id/hosting/restore-points", (c) =>
 api.post("/sites/:id/hosting/restore", async (c) => {
   const parsed = z.object({ time: z.string().trim().min(1).max(100) }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Choose a backup to restore" }, 400);
-  return onSiteApp(c, "restore", (token, app) =>
-    startCloudwaysAction(token, "restore", app, { time: parsed.data.time, type: "complete" }),
-  );
+  return onSiteApp(c, "restore", async (token, app) => {
+    const operation = await startCloudwaysAction(token, "restore", app, { time: parsed.data.time, type: "complete" });
+    await noteRestore(c.env.DB, siteId(c)!, operation);
+    return operation;
+  });
 });
 
 api.post("/sites/:id/hosting/restore/undo", (c) =>
-  onSiteApp(c, "restore", (token, app) => startCloudwaysAction(token, "undo_restore", app)),
+  onSiteApp(c, "restore", async (token, app) => {
+    const operation = await startCloudwaysAction(token, "undo_restore", app);
+    await noteUndo(c.env.DB, siteId(c)!, operation);
+    return operation;
+  }),
 );
 
 /** Keep a site on its application, so that a change of domains cannot break the match by domain. */

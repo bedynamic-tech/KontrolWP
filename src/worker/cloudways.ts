@@ -89,7 +89,7 @@ export async function saveCloudwaysFeatures(env: Env, features: Partial<Cloudway
 export async function deleteCloudways(env: Env): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM settings WHERE name = ?").bind(SETTING),
-    env.DB.prepare("UPDATE sites SET cloudways_app_id = NULL WHERE cloudways_app_id IS NOT NULL"),
+    env.DB.prepare("UPDATE sites SET cloudways_app_id = NULL, cloudways_restored_at = NULL, cloudways_restore_operation = NULL WHERE cloudways_app_id IS NOT NULL OR cloudways_restored_at IS NOT NULL"),
   ]);
 }
 
@@ -238,6 +238,43 @@ export function operationState(value: unknown): CloudwaysOperation["state"] {
   const flag = String(value).toLowerCase();
   if (flag === "1" || flag === "true") return "done";
   return flag === "0" || flag === "false" ? "running" : "failed";
+}
+
+/** How long Cloudways keeps the copy it makes of a site before restoring it. */
+const UNDO_SECONDS = 24 * 60 * 60;
+
+export const canUndoRestore = (restoredAt: number | null, now = Date.now() / 1000): boolean =>
+  restoredAt !== null && now - restoredAt < UNDO_SECONDS;
+
+/** Remember that a site was restored, so that the restore can be undone. */
+export async function noteRestore(db: D1Database, siteId: number, operation: string | null): Promise<void> {
+  await db
+    .prepare("UPDATE sites SET cloudways_restored_at = ?, cloudways_restore_operation = ? WHERE id = ?")
+    .bind(Math.floor(Date.now() / 1000), operation && `restore:${operation}`, siteId)
+    .run();
+}
+
+/** Follow an undo, which leaves nothing to undo once it is done, or at once when there is no operation to follow. */
+export async function noteUndo(db: D1Database, siteId: number, operation: string | null): Promise<void> {
+  await db
+    .prepare(
+      operation
+        ? "UPDATE sites SET cloudways_restore_operation = ? WHERE id = ?"
+        : "UPDATE sites SET cloudways_restored_at = ? WHERE id = ?",
+    )
+    .bind(operation && `undo:${operation}`, siteId)
+    .run();
+}
+
+/** Forget a restore once its operation failed or its undo is done. */
+export async function settleRestore(db: D1Database, id: string, state: CloudwaysOperation["state"]): Promise<void> {
+  if (state === "running") return;
+  await db
+    .prepare(
+      "UPDATE sites SET cloudways_restored_at = NULL, cloudways_restore_operation = NULL WHERE cloudways_restore_operation = ?",
+    )
+    .bind(`${state === "failed" ? "restore" : "undo"}:${id}`)
+    .run();
 }
 
 /** The list under `backup_dates`, wherever the operation holds it: directly, or inside its JSON `parameters`. */
