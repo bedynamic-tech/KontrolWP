@@ -556,8 +556,9 @@ error, run one site per cron tick, and never in a tick that starts a sync.
 ## Cloudways
 
 Integrations stores one Cloudways access token in the `settings` row
-`cloudways`, encrypted like the Cloudflare token, with which of its two
-features (`cache` and `backups`, both on by default) are switched on. Turning
+`cloudways`, encrypted like the Cloudflare token, with which of its features
+(`cache`, `backups`, `restore`, `domains` and `certificates`, all on by
+default) are switched on. Turning
 the integration off deletes the row and every site's chosen application.
 src/worker/cloudways.ts calls the REST API v2 (`https://api.cloudways.com/api/v2`)
 with the token in `Authorization`. Cloudways also has an MCP server, but it
@@ -578,7 +579,21 @@ site with one has a Hosting tab (a failed read shows the tab with the reason).
 (`POST /app/manage/takeBackup`) answer with an operation that runs on
 Cloudways; the browser asks `GET /api/cloudways/operations/:id` every five
 seconds until it ends, since Cloudways allows 100 requests a minute per
-account. Each route answers 409 while its feature or the integration is off.
+account. **Restore** asks Cloudways for the application's backups
+(`GET /app/manage/backup`, whose finished operation holds `backup_dates`), then
+restores files and database together (`POST /app/manage/restore`). Cloudways
+keeps the site as it was for 24 hours, which **Undo restore** puts back
+(`POST /app/manage/rollback`). Both ask first.
+
+The Domain & SSL tab changes the primary domain (`POST /app/manage/cname`) and
+the aliases (`POST /app/manage/aliases`, always the whole list), and under the
+certificate installs or renews Let's Encrypt
+(`POST /security/lets_encrypt_install`, `/security/lets_encrypt_manual_renew`).
+A change of domains also saves the application as the site's choice, so losing
+the matching domain does not lose the match. Wildcard certificates need DNS
+records and are installed in Cloudways itself.
+
+Each route answers 409 while its feature or the integration is off.
 No scheduled job contacts Cloudways. The integration covers single sites only:
 server size, status and monitoring are left to Cloudways.
 

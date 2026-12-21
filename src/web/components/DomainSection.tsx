@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCwIcon } from "lucide-react";
 import type { DnsRecord, DomainRegistration, SiteSummary, SslCertificate } from "../../shared/types";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { fetchDomain, fetchSsl } from "../api";
 import { plural, timeAgo } from "../format";
+import { CloudwaysCertificate, CloudwaysDomains } from "./CloudwaysDomains";
 import { EmptyRow, Section } from "./Section";
 
 const DAY = 86400;
@@ -88,7 +89,13 @@ export function DomainSection(props: { site: SiteSummary }) {
           <EmptyRow>{data.registration_error ?? "No registration details were found."}</EmptyRow>
         )}
       </Section>
-      <SslSection loading={ssl.isPending} error={ssl.error?.message ?? null} cert={ssl.data?.ssl ?? null} />
+      <CloudwaysDomains site={props.site} />
+      <SslSection
+        loading={ssl.isPending}
+        error={ssl.error?.message ?? null}
+        cert={ssl.data?.ssl ?? null}
+        controls={<CloudwaysCertificate site={props.site} issuer={ssl.data?.ssl?.issuer ?? ""} onChanged={refetch} />}
+      />
       <Section title={`DNS records (${data.dns.length})`}>
         {data.dns_error ? (
           <p className="px-4 py-6 text-center text-sm text-destructive">{data.dns_error}</p>
@@ -144,7 +151,7 @@ const SSL_HINT =
   "Read once a day from the site's own TLS handshake. When the server cannot be asked directly, such as a site behind Cloudflare, KontrolWP reads the newest certificate for the address from the public Certificate Transparency logs instead.";
 
 /** The TLS certificate the site serves: expiry, issuer and the addresses it covers. */
-function SslSection(props: { loading: boolean; error: string | null; cert: SslCertificate | null }) {
+function SslSection(props: { loading: boolean; error: string | null; cert: SslCertificate | null; controls: ReactNode }) {
   const { cert } = props;
   if (props.loading || props.error || !cert) {
     return (
@@ -154,6 +161,7 @@ function SslSection(props: { loading: boolean; error: string | null; cert: SslCe
         ) : (
           <EmptyRow>{props.loading ? "Reading the certificate..." : "This site does not use HTTPS."}</EmptyRow>
         )}
+        {props.controls}
       </Section>
     );
   }
@@ -191,6 +199,7 @@ function SslSection(props: { loading: boolean; error: string | null; cert: SslCe
           />
         </dl>
       )}
+      {props.controls}
     </Section>
   );
 }

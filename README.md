@@ -30,7 +30,8 @@ Cloudflare Access.
   accessibility and domain checks.
 - **Static sites.** Uptime, pages, analytics and Cloudflare Workers
   deployments for static sites.
-- **Cloudways.** Clear the cache of each site hosted there and back it up.
+- **Cloudways.** Clear a site's cache, back it up, restore it, and manage its
+  domains and Let's Encrypt certificate.
 - **Magic Login.** Open any site's admin without a password.
 
 ## How it works

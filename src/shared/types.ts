@@ -628,9 +628,21 @@ export interface CloudflareSettings {
 export interface CloudwaysFeatures {
   cache: boolean;
   backups: boolean;
+  /** Restoring from a backup, and undoing the last restore. */
+  restore: boolean;
+  /** Changing the primary domain and aliases. */
+  domains: boolean;
+  /** Installing and renewing Let's Encrypt certificates. */
+  certificates: boolean;
 }
 
-export const CLOUDWAYS_FEATURES_DEFAULT: CloudwaysFeatures = { cache: true, backups: true };
+export const CLOUDWAYS_FEATURES_DEFAULT: CloudwaysFeatures = {
+  cache: true,
+  backups: true,
+  restore: true,
+  domains: true,
+  certificates: true,
+};
 
 /** The Cloudways connection as Integrations shows it; the access token never leaves the Worker. */
 export interface CloudwaysSettings {
@@ -645,7 +657,13 @@ export interface CloudwaysApp {
   /** Cloudways' name for what it runs, such as "wordpress", and its version. */
   type: string;
   version: string;
+  /** The primary domain; empty while the application only has its Cloudways address. */
+  primary: string;
+  aliases: string[];
+  /** Every address it answers at: the primary domain, the aliases and its Cloudways address. */
   domains: string[];
+  /** Its Let's Encrypt certificate, or null when Cloudways lists none. */
+  certificate: { email: string; domains: string[]; wildcard: boolean } | null;
   server: {
     id: string;
     name: string;
@@ -664,6 +682,8 @@ export interface SiteHosting {
 export interface CloudwaysOperation {
   state: "running" | "done" | "failed";
   message: string;
+  /** The backups to restore from, once an operation that lists them is done; as Cloudways writes them, in UTC. */
+  restore_points?: string[];
 }
 
 export const SEARCH_CONSOLE_RANGES = ["7d", "28d", "90d"] as const;

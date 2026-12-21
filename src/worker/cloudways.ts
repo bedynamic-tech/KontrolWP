@@ -6,9 +6,9 @@ import { bareHost } from "./umami.ts";
 /**
  * Cloudways' API v2 (https://developers.cloudways.com/docs), with an access
  * token from its API Integration page sent as a bearer token: which servers
- * and applications the account has, clearing an application's cache and backing
- * it up. The last two run in the background on Cloudways, as an operation that
- * is asked after until it ends.
+ * and applications the account has, and what can be done to one application.
+ * Nearly everything runs in the background on Cloudways, as an operation that is
+ * asked after until it ends.
  *
  * `GET /server` answers with every server's and application's passwords.
  * `readApps` copies only the named fields, so none of them leaves this file.
@@ -96,8 +96,10 @@ export async function deleteCloudways(env: Env): Promise<void> {
 /** Cloudways' reason for refusing, when it gives one in words. */
 function reason(body: unknown): string {
   if (!body || typeof body !== "object") return "";
-  const { message, error_description, error } = body as Record<string, unknown>;
-  const found = [message, error_description, error].find((value) => typeof value === "string" && value);
+  const { message, error_description, error, ...rest } = body as Record<string, unknown>;
+  // A refused field answers as { field: ["what is wrong"] }, sometimes under "errors".
+  const fields = Object.values((rest.errors as object | undefined) ?? rest).filter(Array.isArray).flat();
+  const found = [...fields, message, error_description, error].find((value) => typeof value === "string" && value);
   return typeof found === "string" ? found.trim().replace(/\.$/, "").slice(0, 300) : "";
 }
 
@@ -105,14 +107,21 @@ async function call(
   token: string,
   method: "GET" | "POST",
   path: string,
-  params?: Record<string, string>,
+  params: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
+  const query = method === "GET" && Object.keys(params).length ? `?${new URLSearchParams(params as Record<string, string>)}` : "";
+  // Lists and switches need JSON; everything else goes as the form Cloudways' own examples send.
+  const json = Object.values(params).some((value) => typeof value !== "string");
   let res: Response;
   try {
-    res = await fetch(`${API}${path}`, {
+    res = await fetch(`${API}${path}${query}`, {
       method,
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      body: params ? new URLSearchParams(params) : undefined,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+        ...(method === "POST" && json ? { "Content-Type": "application/json" } : {}),
+      },
+      body: method !== "POST" ? undefined : json ? JSON.stringify(params) : new URLSearchParams(params as Record<string, string>),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (error) {
@@ -139,6 +148,31 @@ const text = (value: unknown): string =>
 const records = (value: unknown): Record<string, unknown>[] =>
   Array.isArray(value) ? value.filter((item) => item && typeof item === "object") : [];
 
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.map(text).filter(Boolean) : []);
+
+/** Cloudways sends some objects as JSON text. */
+function unwrap(value: unknown): unknown {
+  if (typeof value !== "string" || !/^\s*[[{]/.test(value)) return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+function readCertificate(value: unknown): CloudwaysApp["certificate"] {
+  const found = unwrap(value);
+  if (!found || typeof found !== "object" || Array.isArray(found)) return null;
+  const { ssl_email, ssl_domains, wild_card, type } = found as Record<string, unknown>;
+  const domains = texts(unwrap(ssl_domains));
+  if (!domains.length) return null;
+  return {
+    email: text(ssl_email),
+    domains,
+    wildcard: wild_card === true || type === "wildcard" || domains.some((domain) => domain.startsWith("*.")),
+  };
+}
+
 /** The applications in a `GET /server` answer, with only the fields KontrolWP shows. */
 export function readApps(body: Record<string, unknown>): CloudwaysApp[] {
   return records(body.servers).flatMap((server) =>
@@ -149,11 +183,10 @@ export function readApps(body: Record<string, unknown>): CloudwaysApp[] {
         name: text(app.label),
         type: text(app.application),
         version: text(app.app_version),
-        domains: [
-          ...new Set(
-            [app.cname, ...(Array.isArray(app.aliases) ? app.aliases : []), app.app_fqdn].map(text).filter(Boolean),
-          ),
-        ],
+        primary: text(app.cname),
+        aliases: texts(app.aliases),
+        domains: [...new Set(texts([app.cname, ...texts(app.aliases), app.app_fqdn]))],
+        certificate: readCertificate(app.lets_encrypt),
         server: {
           id: text(server.id),
           name: text(server.label),
@@ -175,15 +208,28 @@ export function findApp(apps: CloudwaysApp[], siteUrl: string, chosen: string | 
   return apps.find((app) => app.domains.some((domain) => bareHost(domain) === host)) ?? null;
 }
 
-const ACTIONS = { cache: "/app/cache/purge", backups: "/app/manage/takeBackup" } as const;
+/** What can be done to an application, and where. */
+const ACTIONS = {
+  cache: ["POST", "/app/cache/purge"],
+  backup: ["POST", "/app/manage/takeBackup"],
+  restore_points: ["GET", "/app/manage/backup"],
+  restore: ["POST", "/app/manage/restore"],
+  undo_restore: ["POST", "/app/manage/rollback"],
+  primary_domain: ["POST", "/app/manage/cname"],
+  aliases: ["POST", "/app/manage/aliases"],
+  install_certificate: ["POST", "/security/lets_encrypt_install"],
+  renew_certificate: ["POST", "/security/lets_encrypt_manual_renew"],
+} as const;
 
-/** Clear an application's cache or back it up. Resolves to the operation to ask after, or null if there is none. */
+/** Start something on an application. Resolves to the operation to ask after, or null if there is none. */
 export async function startCloudwaysAction(
   token: string,
-  action: keyof CloudwaysFeatures,
+  action: keyof typeof ACTIONS,
   app: CloudwaysApp,
+  params: Record<string, unknown> = {},
 ): Promise<string | null> {
-  const body = await call(token, "POST", ACTIONS[action], { server_id: app.server.id, app_id: app.id });
+  const [method, path] = ACTIONS[action];
+  const body = await call(token, method, path, { server_id: app.server.id, app_id: app.id, ...params });
   return text(body.operation_id) || null;
 }
 
@@ -194,8 +240,28 @@ export function operationState(value: unknown): CloudwaysOperation["state"] {
   return flag === "0" || flag === "false" ? "running" : "failed";
 }
 
+/** The list under `backup_dates`, wherever the operation holds it: directly, or inside its JSON `parameters`. */
+function findBackupDates(value: unknown, depth = 0): string[] | null {
+  const found = unwrap(value);
+  if (!found || typeof found !== "object" || depth > 4) return null;
+  if (!Array.isArray(found) && "backup_dates" in found) {
+    const dates = unwrap(found.backup_dates);
+    return dates && typeof dates === "object" ? texts(Object.values(dates)) : [];
+  }
+  for (const child of Object.values(found)) {
+    const dates = findBackupDates(child, depth + 1);
+    if (dates) return dates;
+  }
+  return null;
+}
+
 export async function readCloudwaysOperation(token: string, id: string): Promise<CloudwaysOperation> {
   const body = await call(token, "GET", `/operation/${encodeURIComponent(id)}`);
   const operation = (body.operation ?? body) as Record<string, unknown>;
-  return { state: operationState(operation.is_completed), message: text(operation.message) || text(operation.status) };
+  const points = findBackupDates(operation);
+  return {
+    state: operationState(operation.is_completed),
+    message: text(operation.message) || text(operation.status),
+    ...(points ? { restore_points: points } : {}),
+  };
 }
