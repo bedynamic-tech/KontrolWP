@@ -18,6 +18,7 @@ import {
   RefreshCwIcon,
   RocketIcon,
   SearchIcon,
+  ServerIcon,
   SettingsIcon,
   ShieldCheckIcon,
   UsersIcon,
@@ -44,6 +45,7 @@ import {
   fetchSiteAnalytics,
   replaceConnectionKey,
   setSiteAnalyticsProvider,
+  fetchHosting,
   setSiteCloudflare,
   setLinksExcluded,
   setUpdatesExcluded,
@@ -100,6 +102,7 @@ import { DomainSection } from "./DomainSection";
 import { ContentTab } from "./ContentTab";
 import { HealthOverview, OverviewCard } from "./HealthOverview";
 import { BrandingTab } from "./BrandingTab";
+import { CloudwaysAppSelect, HostingTab } from "./HostingTab";
 import { LinksTab } from "./LinksTab";
 import { SecurityTab } from "./SecurityTab";
 import { SitemapTab } from "./SitemapTab";
@@ -128,6 +131,7 @@ const WORDPRESS_TABS = [
   "security",
   "accessibility",
   "domain",
+  "hosting",
 ];
 const STATIC_TABS = [
   "overview",
@@ -140,6 +144,7 @@ const STATIC_TABS = [
   "seo",
   "accessibility",
   "domain",
+  "hosting",
 ];
 /** Deployments come from Cloudflare, so only a static site hosted there has them. */
 const CLOUDFLARE_TABS = [
@@ -154,6 +159,7 @@ const CLOUDFLARE_TABS = [
   "seo",
   "accessibility",
   "domain",
+  "hosting",
 ];
 const TABS = [...new Set([...WORDPRESS_TABS, ...CLOUDFLARE_TABS])];
 
@@ -260,6 +266,16 @@ export function SitePage() {
   const analyticsTabOn = (analyticsSource.configured || !!integrations.searchConsole) && !data?.site.analytics_excluded;
   const performanceOn = !!integrations.pagespeed && !data?.site.performance_excluded;
   const deploymentsOn = !!integrations.cloudflare && !!data?.site.cf_hosted;
+  // Asked once per visit: only a site Cloudways hosts has a Hosting tab. A failed read keeps the tab, to say why.
+  const hosting = useQuery({
+    queryKey: ["hosting", id],
+    queryFn: () => fetchHosting(id),
+    enabled: !!integrations.cloudways,
+    refetchInterval: false,
+    staleTime: 300_000,
+  });
+  const hostingOn = !!integrations.cloudways && (!!hosting.data?.app || !!hosting.error);
+  const hostingKnown = integrations.cloudways === false || (!!integrations.cloudways && !hosting.isPending);
   const kind = data?.site.kind;
   const tabs =
     kind === "static"
@@ -274,6 +290,7 @@ export function SitePage() {
     (requestedTab === "accessibility" && data?.site.accessibility_excluded) ||
     (requestedTab === "performance" && integrations.pagespeed !== undefined && !performanceOn) ||
     (requestedTab === "deployments" && integrations.cloudflare !== undefined && !deploymentsOn) ||
+    (requestedTab === "hosting" && hostingKnown && !hostingOn) ||
     (requestedTab === "uptime" && data?.site.uptime_excluded);
   const chosenTab =
     switchedOff || (kind && !tabs.includes(requestedTab))
@@ -302,6 +319,7 @@ export function SitePage() {
     ...(isStatic || site.security_excluded ? [] : [{ value: "security", label: "Security", icon: <ShieldCheckIcon /> }]),
     ...(site.accessibility_excluded ? [] : [{ value: "accessibility", label: "Accessibility", icon: <AccessibilityIcon /> }]),
     { value: "domain", label: "Domain & SSL", icon: <LockIcon /> },
+    ...(hostingOn ? [{ value: "hosting", label: "Hosting", icon: <ServerIcon /> }] : []),
   ];
   // ?tab=tools opens the first tool.
   const tab = chosenTab === "tools" ? toolItems[0].value : chosenTab;
@@ -620,6 +638,11 @@ export function SitePage() {
               <DomainSection site={site} />
             </div>
           )}
+          {tab === "hosting" && (
+            <div className={TAB_CLASS}>
+              <HostingTab site={site} />
+            </div>
+          )}
         </div>
       </div>
 
@@ -773,6 +796,15 @@ export function SitePage() {
               </SettingsGroup>
               <SettingsGroup title="Hosting">
                 {isStatic && integrations.cloudflare && <CloudflareRow site={site} />}
+                {integrations.cloudways && (
+                  <SettingRow
+                    title="Cloudways application"
+                    detail="KontrolWP matches this site to the Cloudways application with the same domain. Choose one here if that finds the wrong one or none."
+                    stacked
+                  >
+                    <CloudwaysAppSelect site={site} />
+                  </SettingRow>
+                )}
               </SettingsGroup>
               <SettingsGroup title="Access">
                 {!isStatic && (

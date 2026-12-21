@@ -52,6 +52,8 @@ export interface SiteSummary {
   plugin_auto_updates: boolean;
   /** The Umami website the owner chose for this site; null matches by domain. */
   umami_website_id: string | null;
+  /** The Cloudways application the owner chose for this site; null matches by domain. */
+  cloudways_app_id: string | null;
   /** The Search Console property the owner chose for this site; null matches by domain. */
   gsc_property: string | null;
   /** Where this site's analytics come from. */
@@ -620,6 +622,48 @@ export interface LinkUnlinkResult {
 /** The Cloudflare connection as Settings shows it; the API token never leaves the Worker. */
 export interface CloudflareSettings {
   configured: boolean;
+}
+
+/** What KontrolWP may do on Cloudways besides reading; each can be switched off on its own. */
+export interface CloudwaysFeatures {
+  cache: boolean;
+  backups: boolean;
+}
+
+export const CLOUDWAYS_FEATURES_DEFAULT: CloudwaysFeatures = { cache: true, backups: true };
+
+/** The Cloudways connection as Integrations shows it; the access token never leaves the Worker. */
+export interface CloudwaysSettings {
+  configured: boolean;
+  features: CloudwaysFeatures;
+}
+
+/** An application on Cloudways and the server it runs on. */
+export interface CloudwaysApp {
+  id: string;
+  name: string;
+  /** Cloudways' name for what it runs, such as "wordpress", and its version. */
+  type: string;
+  version: string;
+  domains: string[];
+  server: {
+    id: string;
+    name: string;
+    ip: string;
+  };
+}
+
+export interface SiteHosting {
+  /** The site's application, or null when Cloudways has none for its domain. */
+  app: CloudwaysApp | null;
+  /** True when the owner chose the application rather than KontrolWP matching it by domain. */
+  chosen: boolean;
+}
+
+/** Something Cloudways is doing in the background. */
+export interface CloudwaysOperation {
+  state: "running" | "done" | "failed";
+  message: string;
 }
 
 export const SEARCH_CONSOLE_RANGES = ["7d", "28d", "90d"] as const;
