@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  canUndoRestore,
   CloudwaysError,
   cloudwaysSettings,
   deleteCloudways,
   findApp,
   listCloudwaysApps,
   loadCloudways,
+  noteRestore,
+  noteUndo,
   operationState,
   readCloudwaysOperation,
   saveCloudwaysFeatures,
   saveCloudwaysToken,
+  settleRestore,
   startCloudwaysAction,
 } from "../src/worker/cloudways.ts";
 import { applyMigrations } from "../src/worker/db/migrate.ts";
@@ -163,4 +167,34 @@ test("the token is stored encrypted, a new one keeps the features, and turning o
   await deleteCloudways(env);
   assert.deepEqual(await cloudwaysSettings(env), { configured: false, features: ALL });
   assert.equal(db.sqlite.prepare("SELECT cloudways_app_id FROM sites").get().cloudways_app_id, null);
+});
+
+test("a restore can be undone for 24 hours, unless it failed or was undone", async () => {
+  assert.equal(canUndoRestore(null), false);
+  assert.equal(canUndoRestore(1000, 1000 + 86_399), true);
+  assert.equal(canUndoRestore(1000, 1000 + 86_400), false);
+
+  const db = fakeD1();
+  await applyMigrations(db, migrations);
+  db.sqlite.exec("INSERT INTO sites (id, name, url, secret) VALUES (1, 'Shop', 'https://shop.example.com', '')");
+  const canUndo = () => canUndoRestore(db.sqlite.prepare("SELECT cloudways_restored_at AS at FROM sites").get().at);
+
+  await noteRestore(db, 1, "a-1");
+  await settleRestore(db, "a-1", "running");
+  await settleRestore(db, "a-1", "done");
+  assert.equal(canUndo(), true);
+  await settleRestore(db, "a-1", "failed");
+  assert.equal(canUndo(), false);
+
+  await noteRestore(db, 1, "a-2");
+  await noteUndo(db, 1, "b-1");
+  await settleRestore(db, "b-1", "failed");
+  assert.equal(canUndo(), true);
+  await settleRestore(db, "b-1", "done");
+  assert.equal(canUndo(), false);
+
+  await noteRestore(db, 1, null);
+  assert.equal(canUndo(), true);
+  await noteUndo(db, 1, null);
+  assert.equal(canUndo(), false);
 });

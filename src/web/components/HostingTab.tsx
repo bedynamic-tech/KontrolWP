@@ -71,7 +71,7 @@ export function HostingTab(props: { site: SiteSummary }) {
           </div>
         </Section>
       )}
-      {app && features?.restore && <RestoreSection site={site} />}
+      {app && features?.restore && <RestoreSection site={site} canUndo={!!hosting.data?.can_undo_restore} />}
     </>
   );
 }
@@ -119,15 +119,19 @@ function HostingAction(props: {
 }
 
 /** Restore the site from one of Cloudways' backups, or undo the last restore. Both ask first. */
-function RestoreSection(props: { site: SiteSummary }) {
+function RestoreSection(props: { site: SiteSummary; canUndo: boolean }) {
   const { site } = props;
+  const queryClient = useQueryClient();
+  const reload = () => queryClient.invalidateQueries({ queryKey: ["hosting", site.id] });
   const [time, setTime] = useState("");
   const [confirming, setConfirming] = useState<"restore" | "undo" | null>(null);
   const list = useCloudwaysTask(() => startHostingAction(site.id, "restore-points"));
-  const restore = useCloudwaysTask((from: string) => startHostingAction(site.id, "restore", { time: from }));
-  const undo = useCloudwaysTask(() => startHostingAction(site.id, "restore/undo"));
+  const restore = useCloudwaysTask((from: string) => startHostingAction(site.id, "restore", { time: from }), reload);
+  const undo = useCloudwaysTask(() => startHostingAction(site.id, "restore/undo"), reload);
   const points = list.state === "done" ? list.operation?.restore_points : undefined;
   const busy = restore.busy || undo.busy;
+  // Only while there is a restore to undo, or to say how undoing it went.
+  const showUndo = !restore.busy && restore.state !== "failed" && (props.canUndo || undo.busy || !!undo.state);
   const confirm = () => {
     if (confirming === "restore") {
       undo.reset();
@@ -176,11 +180,13 @@ function RestoreSection(props: { site: SiteSummary }) {
             </Button>
           )}
         </TaskRow>
-        <TaskRow title="Undo the last restore" task={undo} running="Undoing the last restore..." done="The last restore was undone.">
-          <Button size="sm" variant="outline" loading={undo.busy} disabled={busy} onClick={() => setConfirming("undo")}>
-            Undo restore
-          </Button>
-        </TaskRow>
+        {showUndo && (
+          <TaskRow title="Undo the last restore" task={undo} running="Undoing the last restore..." done="The last restore was undone.">
+            <Button size="sm" variant="outline" loading={undo.busy} disabled={busy || !props.canUndo} onClick={() => setConfirming("undo")}>
+              Undo restore
+            </Button>
+          </TaskRow>
+        )}
       </div>
       <ConfirmDialog
         open={!!confirming}
