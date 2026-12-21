@@ -423,9 +423,21 @@ export const fetchHosting = (siteId: number) => request<SiteHosting>(`/sites/${s
 export const setSiteHosting = (siteId: number, appId: string | null) =>
   request<{ ok: true }>(`/sites/${siteId}/hosting`, { method: "PUT", json: { app_id: appId } });
 
-/** Clear the cache or start a backup; the operation tells when Cloudways has finished. */
-export const startHostingAction = (siteId: number, action: "cache" | "backup") =>
-  request<{ operation_id: string | null }>(`/sites/${siteId}/hosting/${action}`, { method: "POST" });
+/** Start something on a site's Cloudways application; the operation tells when Cloudways has finished. */
+export const startHostingAction = (
+  siteId: number,
+  action:
+    | "cache"
+    | "backup"
+    | "restore-points"
+    | "restore"
+    | "restore/undo"
+    | "domain"
+    | "aliases"
+    | "certificate"
+    | "certificate/renew",
+  json?: { time: string } | { domain: string } | { aliases: string[] } | { email: string; domains: string[] },
+) => request<{ operation_id: string | null }>(`/sites/${siteId}/hosting/${action}`, { method: "POST", json });
 
 /** Whether a static site is hosted on Cloudflare Workers and, if so, from which Worker. */
 export const setSiteCloudflare = (siteId: number, input: { hosted: boolean; account_id?: string; worker?: string }) =>

@@ -2221,7 +2221,14 @@ api.put("/settings/cloudways", async (c) => {
 
 api.put("/settings/cloudways/features", async (c) => {
   const parsed = z
-    .object({ cache: z.boolean().optional(), backups: z.boolean().optional() })
+    .object({
+      cache: z.boolean(),
+      backups: z.boolean(),
+      restore: z.boolean(),
+      domains: z.boolean(),
+      certificates: z.boolean(),
+    })
+    .partial()
     .safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Choose which Cloudways features to use" }, 400);
   if (!(await saveCloudwaysFeatures(c.env, parsed.data))) {
@@ -2283,17 +2290,101 @@ api.put("/sites/:id/hosting", async (c) => {
   });
 });
 
-const hostingAction = (action: keyof CloudwaysFeatures, name: string) => (c: AppContext) =>
+/** Run something on a site's Cloudways application, while its feature is on. Answers with the operation to follow. */
+const onSiteApp = (
+  c: AppContext,
+  feature: keyof CloudwaysFeatures,
+  run: (token: string, app: CloudwaysApp) => Promise<string | null>,
+) =>
   cloudwaysRequest(c, async ({ token, features }) => {
-    if (!features[action]) return c.json({ error: `${name} is off for Cloudways in Integrations` }, 409);
+    if (!features[feature]) return c.json({ error: "That feature is off for Cloudways in Integrations" }, 409);
     const hosting = await siteHosting(c, token);
     if (!hosting) return c.json({ error: "Site not found" }, 404);
     if (!hosting.app) return c.json({ error: "Cloudways has no application for this site" }, 404);
-    return c.json({ operation_id: await startCloudwaysAction(token, action, hosting.app) });
+    return c.json({ operation_id: await run(token, hosting.app) });
   });
 
-api.post("/sites/:id/hosting/cache", hostingAction("cache", "Clear cache"));
-api.post("/sites/:id/hosting/backup", hostingAction("backups", "Back up now"));
+api.post("/sites/:id/hosting/cache", (c) =>
+  onSiteApp(c, "cache", (token, app) => startCloudwaysAction(token, "cache", app)),
+);
+api.post("/sites/:id/hosting/backup", (c) =>
+  onSiteApp(c, "backups", (token, app) => startCloudwaysAction(token, "backup", app)),
+);
+
+/** Ask Cloudways for the application's backups; the finished operation lists them. */
+api.post("/sites/:id/hosting/restore-points", (c) =>
+  onSiteApp(c, "restore", (token, app) => startCloudwaysAction(token, "restore_points", app)),
+);
+
+/** Replace the application's files and database with a backup. */
+api.post("/sites/:id/hosting/restore", async (c) => {
+  const parsed = z.object({ time: z.string().trim().min(1).max(100) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Choose a backup to restore" }, 400);
+  return onSiteApp(c, "restore", (token, app) =>
+    startCloudwaysAction(token, "restore", app, { time: parsed.data.time, type: "complete" }),
+  );
+});
+
+api.post("/sites/:id/hosting/restore/undo", (c) =>
+  onSiteApp(c, "restore", (token, app) => startCloudwaysAction(token, "undo_restore", app)),
+);
+
+/** Keep a site on its application, so that a change of domains cannot break the match by domain. */
+const keepSiteApp = (c: AppContext, app: CloudwaysApp) =>
+  c.env.DB.prepare("UPDATE sites SET cloudways_app_id = ? WHERE id = ?").bind(app.id, siteId(c)).run();
+
+const domainName = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(253)
+  .regex(/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,}$/);
+
+api.post("/sites/:id/hosting/domain", async (c) => {
+  const parsed = z.object({ domain: domainName }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Enter a domain such as www.example.com" }, 400);
+  return onSiteApp(c, "domains", async (token, app) => {
+    const operation = await startCloudwaysAction(token, "primary_domain", app, { cname: parsed.data.domain });
+    await keepSiteApp(c, app);
+    return operation;
+  });
+});
+
+/** Replace the application's whole list of aliases, which is the only way Cloudways changes it. */
+api.post("/sites/:id/hosting/aliases", async (c) => {
+  const parsed = z
+    .object({ aliases: z.array(z.union([domainName, z.string().startsWith("*.").transform((v) => v.slice(2)).pipe(domainName).transform((v) => `*.${v}`)])).max(200) })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Enter one domain per line, such as shop.example.com" }, 400);
+  return onSiteApp(c, "domains", async (token, app) => {
+    const operation = await startCloudwaysAction(token, "aliases", app, { aliases: [...new Set(parsed.data.aliases)] });
+    await keepSiteApp(c, app);
+    return operation;
+  });
+});
+
+api.post("/sites/:id/hosting/certificate", async (c) => {
+  const parsed = z
+    .object({ email: z.email().max(254), domains: z.array(domainName).min(1).max(100) })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Enter an email address and 1 to 100 domains, one per line" }, 400);
+  return onSiteApp(c, "certificates", (token, app) =>
+    startCloudwaysAction(token, "install_certificate", app, {
+      ssl_email: parsed.data.email,
+      wild_card: false,
+      ssl_domains: [...new Set(parsed.data.domains)],
+    }),
+  );
+});
+
+api.post("/sites/:id/hosting/certificate/renew", (c) =>
+  onSiteApp(c, "certificates", (token, app) =>
+    startCloudwaysAction(token, "renew_certificate", app, {
+      wild_card: app.certificate?.wildcard ?? false,
+      domain_name: (app.certificate?.domains[0] ?? app.primary).replace(/^\*\./, ""),
+    }),
+  ),
+);
 
 /** Visitor numbers move all day, so they are kept only briefly, and never shown once old. */
 const ANALYTICS_CACHE = { maxAge: 300, staleOnError: false };

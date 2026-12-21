@@ -676,6 +676,24 @@ const CLOUDWAYS_FEATURES: { key: keyof CloudwaysFeatures; title: string; hint: s
     hint: "Adds a button to a site's Hosting tab that backs up its files and database on Cloudways.",
     needs: "POST /app/manage/takeBackup",
   },
+  {
+    key: "restore",
+    title: "Restore",
+    hint: "Restores a site's files and database from a Cloudways backup on its Hosting tab, and undoes the last restore. Each asks first.",
+    needs: "GET /app/manage/backup, POST /app/manage/restore, POST /app/manage/rollback",
+  },
+  {
+    key: "domains",
+    title: "Domains",
+    hint: "Changes a site's primary domain and aliases on Cloudways from its Domain & SSL tab.",
+    needs: "POST /app/manage/cname, POST /app/manage/aliases",
+  },
+  {
+    key: "certificates",
+    title: "Let's Encrypt certificates",
+    hint: "Installs and renews a site's Let's Encrypt certificate on Cloudways from its Domain & SSL tab.",
+    needs: "POST /security/lets_encrypt_install, POST /security/lets_encrypt_manual_renew",
+  },
 ];
 
 /** What KontrolWP may do on Cloudways besides reading, each switched on or off on its own. */

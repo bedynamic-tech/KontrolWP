@@ -16,6 +16,8 @@ import {
 import { applyMigrations } from "../src/worker/db/migrate.ts";
 import { fakeD1, migrations } from "./helpers/d1.mjs";
 
+const ALL = { cache: true, backups: true, restore: true, domains: true, certificates: true };
+
 /** The shape GET /server answers with, passwords included. */
 const SERVERS = {
   status: true,
@@ -27,7 +29,7 @@ const SERVERS = {
         {
           id: "101", label: "Shop", application: "woocommerce", app_version: "10.1", app_fqdn: "shop-1.cloudwaysapps.com",
           cname: "www.shop.example.com", aliases: ["store.example.com"], app_password: "SECRET-app",
-          sys_password: "SECRET-sys", mysql_password: "SECRET-db",
+          sys_password: "SECRET-sys", mysql_password: "SECRET-db", lets_encrypt: { ssl_email: "me@example.com", ssl_domains: ["www.shop.example.com"], ssl_key: "SECRET-key" },
         },
         {
           id: 102, label: "Blog", application: "wordpress", app_version: "7.0", app_fqdn: "blog-2.cloudwaysapps.com",
@@ -76,12 +78,41 @@ test("clearing the cache and backing up name the server and application, and ret
   const app = (await listCloudwaysApps("t"))[1];
   const calls = stubFetch(200, { status: true, operation_id: 596283 });
   assert.equal(await startCloudwaysAction("t", "cache", app), "596283");
-  assert.equal(await startCloudwaysAction("t", "backups", app), "596283");
+  assert.equal(await startCloudwaysAction("t", "backup", app), "596283");
   assert.deepEqual(calls.map((call) => call.url.replace("https://api.cloudways.com/api/v2", "")), ["/app/cache/purge", "/app/manage/takeBackup"]);
   assert.equal(calls[0].init.method, "POST");
   assert.equal(String(calls[0].init.body), "server_id=50482&app_id=101");
   stubFetch(200, { status: true });
   assert.equal(await startCloudwaysAction("t", "cache", app), null);
+});
+
+test("lists go as JSON, a read keeps its parameters in the query, and the certificate is read without its key", async () => {
+  stubFetch(200, SERVERS);
+  const [blog, shop] = await listCloudwaysApps("t");
+  assert.equal(blog.certificate, null);
+  assert.deepEqual(shop.certificate, { email: "me@example.com", domains: ["www.shop.example.com"], wildcard: false });
+  const calls = stubFetch(200, { operation_id: "a-1" });
+  await startCloudwaysAction("t", "aliases", shop, { aliases: [] });
+  assert.equal(calls[0].init.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { server_id: "50482", app_id: "101", aliases: [] });
+  assert.equal(await startCloudwaysAction("t", "restore_points", shop), "a-1");
+  assert.equal(calls[1].init.method, "GET");
+  assert.equal(calls[1].init.body, undefined);
+  assert.equal(calls[1].url, "https://api.cloudways.com/api/v2/app/manage/backup?server_id=50482&app_id=101");
+});
+
+test("restore points are found directly or inside the operation's JSON parameters", async () => {
+  const dates = ["2026-12-20 03:00", "2026-12-21 03:00"];
+  for (const operation of [
+    { is_completed: "1", backup_dates: dates },
+    { is_completed: "1", parameters: JSON.stringify({ backup_dates: dates, local_backup_exists: false }) },
+    { is_completed: "1", parameters: { result: { backup_dates: { 0: dates[0], 1: dates[1] } } } },
+  ]) {
+    stubFetch(200, { operation });
+    assert.deepEqual((await readCloudwaysOperation("t", "1")).restore_points, dates);
+  }
+  stubFetch(200, { operation: { is_completed: "1" } });
+  assert.equal("restore_points" in (await readCloudwaysOperation("t", "1")), false);
 });
 
 test("an operation is running, done or failed", async () => {
@@ -101,6 +132,7 @@ test("failures say what to do and never repeat the token", async () => {
     [403, {}, /not allowed to use GET \/server/],
     [429, {}, /rate limiting/],
     [422, { message: "Another operation is running." }, /422: Another operation is running\.$/],
+    [422, { status: "error", message: "Invalid data", aliases: ["The aliases are taken."] }, /422: The aliases are taken\.$/],
     [502, "<html>", /answered 502/],
     [200, "<html>", /answered 200/],
   ]) {
@@ -124,11 +156,11 @@ test("the token is stored encrypted, a new one keeps the features, and turning o
   assert.doesNotMatch(db.sqlite.prepare("SELECT value FROM settings WHERE name = 'cloudways'").get().value, /tok-1/);
   assert.equal(await saveCloudwaysFeatures(env, { backups: false }), true);
   await saveCloudwaysToken(env, "tok-2");
-  assert.deepEqual(await loadCloudways(env), { token: "tok-2", features: { cache: true, backups: false } });
-  assert.deepEqual(await cloudwaysSettings(env), { configured: true, features: { cache: true, backups: false } });
+  assert.deepEqual(await loadCloudways(env), { token: "tok-2", features: { ...ALL, backups: false } });
+  assert.deepEqual(await cloudwaysSettings(env), { configured: true, features: { ...ALL, backups: false } });
 
   db.sqlite.exec("INSERT INTO sites (id, name, url, secret, cloudways_app_id) VALUES (1, 'Shop', 'https://shop.example.com', '', '101')");
   await deleteCloudways(env);
-  assert.deepEqual(await cloudwaysSettings(env), { configured: false, features: { cache: true, backups: true } });
+  assert.deepEqual(await cloudwaysSettings(env), { configured: false, features: ALL });
   assert.equal(db.sqlite.prepare("SELECT cloudways_app_id FROM sites").get().cloudways_app_id, null);
 });

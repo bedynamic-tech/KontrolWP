@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ArchiveIcon, EraserIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -7,12 +7,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { CloudwaysApp, SiteSummary } from "../../shared/types";
 import {
   fetchCloudwaysApps,
-  fetchCloudwaysOperation,
-  fetchCloudwaysSettings,
-  fetchHosting,
   setSiteHosting,
   startHostingAction,
 } from "../api";
+import { ConfirmDialog, TaskRow, useCloudwaysTask, useSiteApp } from "./CloudwaysTask";
 import { EmptyRow, Section } from "./Section";
 
 const APP_TYPES: Record<string, string> = {
@@ -27,19 +25,7 @@ const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slic
 /** The Cloudways application a site runs on, with what can be done there. */
 export function HostingTab(props: { site: SiteSummary }) {
   const { site } = props;
-  const hosting = useQuery({
-    queryKey: ["hosting", site.id],
-    queryFn: () => fetchHosting(site.id),
-    refetchInterval: false,
-    staleTime: 300_000,
-  });
-  const settings = useQuery({
-    queryKey: ["settings", "cloudways"],
-    queryFn: fetchCloudwaysSettings,
-    refetchInterval: false,
-  });
-  const features = settings.data?.features;
-  const app = hosting.data?.app;
+  const { hosting, app, features } = useSiteApp(site.id);
 
   return (
     <>
@@ -79,12 +65,13 @@ export function HostingTab(props: { site: SiteSummary }) {
                 button="Back up now"
                 icon={<ArchiveIcon />}
                 running="Cloudways is backing up this site. This can take several minutes and carries on if you leave."
-                done="Backup finished. Restore it from the application in Cloudways."
+                done="Backup finished."
               />
             )}
           </div>
         </Section>
       )}
+      {app && features?.restore && <RestoreSection site={site} />}
     </>
   );
 }
@@ -95,7 +82,6 @@ function AppDetails(props: { app: CloudwaysApp }) {
   const rows = [
     ["Application", app.name],
     ["Type", [APP_TYPES[app.type] ?? capitalize(app.type), app.version].filter(Boolean).join(" ")],
-    ["Domains", app.domains.join(", ")],
     ["Server", server.name],
     ["IP address", server.ip],
   ].filter(([, value]) => value);
@@ -121,43 +107,93 @@ function HostingAction(props: {
   running: string;
   done: string;
 }) {
-  const start = useMutation({ mutationFn: () => startHostingAction(props.siteId, props.action) });
-  const operationId = start.data?.operation_id;
-  const operation = useQuery({
-    queryKey: ["cloudways", "operation", operationId],
-    queryFn: () => fetchCloudwaysOperation(operationId!),
-    enabled: !!operationId,
-    // Cloudways allows 100 requests a minute for the whole account.
-    refetchInterval: (query) => (query.state.error || (query.state.data && query.state.data.state !== "running") ? false : 5_000),
-  });
-  // Without an operation to follow, an accepted request is all there is to know.
-  const state = !start.isSuccess ? null : !operationId ? "done" : (operation.data?.state ?? "running");
-  const busy = start.isPending || (state === "running" && !operation.error);
-  const error =
-    start.error?.message ??
-    (state === "running" && operation.error
-      ? `Cloudways accepted the request, but its progress could not be read. ${operation.error.message}`
-      : state === "failed"
-        ? operation.data?.message || "Cloudways could not finish this."
-        : null);
-
+  const task = useCloudwaysTask(() => startHostingAction(props.siteId, props.action));
   return (
-    <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center">
-      <div className="min-w-0 flex-1" aria-live="polite">
-        <p className="text-sm font-medium">{props.title}</p>
-        {error ? (
-          <p className="mt-1 text-xs text-destructive">{error}</p>
-        ) : busy ? (
-          <p className="mt-1 text-xs text-muted-foreground">{props.running}</p>
-        ) : state === "done" ? (
-          <p className="mt-1 text-xs text-muted-foreground">{props.done}</p>
-        ) : null}
-      </div>
-      <Button size="sm" variant="outline" className="shrink-0" loading={busy} onClick={() => start.mutate()}>
-        {!busy && props.icon}
+    <TaskRow title={props.title} task={task} running={props.running} done={props.done}>
+      <Button size="sm" variant="outline" loading={task.busy} onClick={() => task.start()}>
+        {!task.busy && props.icon}
         {props.button}
       </Button>
-    </div>
+    </TaskRow>
+  );
+}
+
+/** Restore the site from one of Cloudways' backups, or undo the last restore. Both ask first. */
+function RestoreSection(props: { site: SiteSummary }) {
+  const { site } = props;
+  const [time, setTime] = useState("");
+  const [confirming, setConfirming] = useState<"restore" | "undo" | null>(null);
+  const list = useCloudwaysTask(() => startHostingAction(site.id, "restore-points"));
+  const restore = useCloudwaysTask((from: string) => startHostingAction(site.id, "restore", { time: from }));
+  const undo = useCloudwaysTask(() => startHostingAction(site.id, "restore/undo"));
+  const points = list.state === "done" ? list.operation?.restore_points : undefined;
+  const busy = restore.busy || undo.busy;
+  const confirm = () => {
+    if (confirming === "restore") {
+      undo.reset();
+      restore.start(time);
+    } else {
+      restore.reset();
+      undo.start();
+    }
+    setConfirming(null);
+  };
+
+  return (
+    <Section title="Restore">
+      <div className="divide-y">
+        <TaskRow
+          title="Restore from a backup"
+          task={restore.state || restore.busy || restore.error ? restore : list}
+          running={restore.busy ? "Cloudways is restoring this site. It carries on if you leave." : "Asking Cloudways for its backups..."}
+          done={
+            restore.state === "done"
+              ? "Restored."
+              : !points
+                ? "Cloudways did not send a list of backups."
+                : points.length
+                  ? "Times are in UTC."
+                  : "Cloudways has no backups of this site."
+          }
+        >
+          {points?.length ? (
+            <div className="flex flex-wrap gap-2">
+              <Select aria-label="Backup to restore" value={time} disabled={busy} onValueChange={setTime}>
+                <option value="">Choose a backup</option>
+                {points.map((point) => (
+                  <option key={point} value={point}>
+                    {point}
+                  </option>
+                ))}
+              </Select>
+              <Button size="sm" variant="outline" loading={restore.busy} disabled={!time || busy} onClick={() => setConfirming("restore")}>
+                Restore
+              </Button>
+            </div>
+          ) : (
+            <Button size="sm" variant="outline" loading={list.busy} onClick={() => list.start()}>
+              Show backups
+            </Button>
+          )}
+        </TaskRow>
+        <TaskRow title="Undo the last restore" task={undo} running="Undoing the last restore..." done="The last restore was undone.">
+          <Button size="sm" variant="outline" loading={undo.busy} disabled={busy} onClick={() => setConfirming("undo")}>
+            Undo restore
+          </Button>
+        </TaskRow>
+      </div>
+      <ConfirmDialog
+        open={!!confirming}
+        title={confirming === "undo" ? `Undo the last restore of ${site.name}?` : `Restore ${site.name}?`}
+        button={confirming === "undo" ? "Undo restore" : "Restore"}
+        onCancel={() => setConfirming(null)}
+        onConfirm={confirm}
+      >
+        {confirming === "undo"
+          ? "This puts back the files and database from just before the last restore. Anything added to the site since then is lost. Cloudways keeps that copy for 24 hours."
+          : `This replaces the live site's files and database with the backup from ${time} UTC. Posts, comments, orders and changes made since then are lost. Cloudways keeps a copy of the site as it is now for 24 hours, so you can undo it.`}
+      </ConfirmDialog>
+    </Section>
   );
 }
 
