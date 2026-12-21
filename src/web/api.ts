@@ -415,7 +415,7 @@ export const deleteCloudwaysSettings = () => request<CloudwaysSettings>("/settin
 
 export const fetchCloudwaysApps = () => request<{ apps: CloudwaysApp[] }>("/cloudways/apps");
 
-export const fetchCloudwaysOperation = (id: string) => request<CloudwaysOperation>(`/cloudways/operations/${id}`);
+export const fetchCloudwaysOperation = (id: string) => request<CloudwaysOperation>(`/cloudways/operations/${encodeURIComponent(id)}`);
 
 export const fetchHosting = (siteId: number) => request<SiteHosting>(`/sites/${siteId}/hosting`);
 

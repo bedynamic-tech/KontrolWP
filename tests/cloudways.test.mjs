@@ -90,6 +90,9 @@ test("an operation is running, done or failed", async () => {
   }
   stubFetch(200, { operation: { id: "596283", is_completed: "0", status: "Process is initiated", message: "" } });
   assert.deepEqual(await readCloudwaysOperation("t", "596283"), { state: "running", message: "Process is initiated" });
+  const calls = stubFetch(200, { operation: { is_completed: true } });
+  await readCloudwaysOperation("t", "9b1d-4e7f");
+  assert.equal(calls[0].url, "https://api.cloudways.com/api/v2/operation/9b1d-4e7f");
 });
 
 test("failures say what to do and never repeat the token", async () => {

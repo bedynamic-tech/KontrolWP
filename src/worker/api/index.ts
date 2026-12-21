@@ -2239,7 +2239,7 @@ api.get("/cloudways/apps", (c) =>
   cloudwaysRequest(c, async ({ token }) => c.json<{ apps: CloudwaysApp[] }>({ apps: await listCloudwaysApps(token) })),
 );
 
-api.get("/cloudways/operations/:operationId{[0-9]+}", (c) =>
+api.get("/cloudways/operations/:operationId{[A-Za-z0-9_-]+}", (c) =>
   cloudwaysRequest(c, async ({ token }) =>
     c.json<CloudwaysOperation>(await readCloudwaysOperation(token, c.req.param("operationId"))),
   ),
