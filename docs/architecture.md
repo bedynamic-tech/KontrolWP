@@ -579,7 +579,8 @@ site with one has a Hosting tab (a failed read shows the tab with the reason).
 Cloudways; the browser asks `GET /api/cloudways/operations/:id` every five
 seconds until it ends, since Cloudways allows 100 requests a minute per
 account. Each route answers 409 while its feature or the integration is off.
-No scheduled job contacts Cloudways.
+No scheduled job contacts Cloudways. The integration covers single sites only:
+server size, status and monitoring are left to Cloudways.
 
 ## Static sites and Cloudflare
 

@@ -745,7 +745,7 @@ function CloudwaysCard() {
       hint={
         settings.data?.configured
           ? "Connected. A site hosted on Cloudways has a Hosting tab, from the Cloudways application with the same domain."
-          : "Connect Cloudways to see the server behind each site hosted there, clear its cache and back it up."
+          : "Connect Cloudways to clear the cache of each site hosted there and back it up."
       }
     >
       {settings.isPending ? (
@@ -768,7 +768,7 @@ function CloudwaysCard() {
                 Access token
                 <HelpTip>
                   In Cloudways, the account owner opens API Integration from the profile menu and creates an access
-                  token. Read-only access shows the server. The features below need Full access, or Limited access with
+                  token. Read-only access shows each site's application. The features below need Full access, or Limited access with
                   GET /server, GET /operation and the endpoints they list. The token is stored encrypted and never shown
                   again.
                 </HelpTip>

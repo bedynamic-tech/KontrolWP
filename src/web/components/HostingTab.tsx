@@ -15,15 +15,6 @@ import {
 } from "../api";
 import { EmptyRow, Section } from "./Section";
 
-const PROVIDERS: Record<string, string> = {
-  do: "DigitalOcean",
-  vultr: "Vultr",
-  linode: "Linode",
-  amazon: "Amazon Web Services",
-  aws: "Amazon Web Services",
-  gce: "Google Cloud",
-};
-
 const APP_TYPES: Record<string, string> = {
   wordpress: "WordPress",
   wordpressmu: "WordPress Multisite",
@@ -33,7 +24,7 @@ const APP_TYPES: Record<string, string> = {
 
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
-/** The Cloudways application and server a site runs on, with what can be done there. */
+/** The Cloudways application a site runs on, with what can be done there. */
 export function HostingTab(props: { site: SiteSummary }) {
   const { site } = props;
   const hosting = useQuery({
@@ -104,11 +95,8 @@ function AppDetails(props: { app: CloudwaysApp }) {
   const rows = [
     ["Application", app.name],
     ["Type", [APP_TYPES[app.type] ?? capitalize(app.type), app.version].filter(Boolean).join(" ")],
+    ["Domains", app.domains.join(", ")],
     ["Server", server.name],
-    ["Server status", capitalize(server.status)],
-    ["Provider", PROVIDERS[server.provider] ?? server.provider],
-    ["Region", server.region],
-    ["Size", server.size],
     ["IP address", server.ip],
   ].filter(([, value]) => value);
   return (

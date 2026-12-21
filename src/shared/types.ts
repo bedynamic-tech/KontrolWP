@@ -649,11 +649,6 @@ export interface CloudwaysApp {
   server: {
     id: string;
     name: string;
-    status: string;
-    /** Cloudways' short code for the cloud provider, such as "do". */
-    provider: string;
-    region: string;
-    size: string;
     ip: string;
   };
 }

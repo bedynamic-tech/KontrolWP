@@ -157,10 +157,6 @@ export function readApps(body: Record<string, unknown>): CloudwaysApp[] {
         server: {
           id: text(server.id),
           name: text(server.label),
-          status: text(server.status),
-          provider: text(server.cloud),
-          region: text(server.region),
-          size: text(server.instance_type),
           ip: text(server.public_ip),
         },
       })),
