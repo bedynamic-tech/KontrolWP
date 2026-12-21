@@ -77,7 +77,7 @@ makes the saved key unreadable; the plugin then makes a new one, which has to
 be pasted into KontrolWP.
 
 **Every other credential follows the same rules.** Integration secrets (the
-Cloudflare API token, Google's OAuth client secret and refresh token, or an
+Cloudflare API token, the Cloudways access token, Google's OAuth client secret and refresh token, or an
 older service account key, the PageSpeed Insights API key, the Umami API key
 or password, the Wordfence key) are encrypted with `encryptSetting` under
 `SITE_SECRETS_KEY`, bound to their `settings` row's name. They are write-only
@@ -552,6 +552,34 @@ error, run one site per cron tick, and never in a tick that starts a sync.
 - Notifications (email or push) when a site fails to sync or has security
   updates, reusing Mailroom's notification code.
 - Multisite support.
+
+## Cloudways
+
+Integrations stores one Cloudways access token in the `settings` row
+`cloudways`, encrypted like the Cloudflare token, with which of its two
+features (`cache` and `backups`, both on by default) are switched on. Turning
+the integration off deletes the row and every site's chosen application.
+src/worker/cloudways.ts calls the REST API v2 (`https://api.cloudways.com/api/v2`)
+with the token in `Authorization`. Cloudways also has an MCP server, but it
+offers the same operations to AI clients, so the Worker uses the API directly.
+The email and API key sign-in Cloudways retired in October 2026 is not
+supported.
+
+`GET /server` lists every server and application, and its answer includes their
+passwords. `readApps` copies only the named fields, so passwords never reach
+the browser, D1 or a log. Nothing from Cloudways is stored.
+
+A site's application is the one whose primary domain, alias or
+`cloudwaysapps.com` address matches the site's host (ignoring `www.`), or the
+one the owner chose in Site settings (`sites.cloudways_app_id`).
+`GET /api/sites/:id/hosting` finds it when the site's page opens, and only a
+site with one has a Hosting tab (a failed read shows the tab with the reason).
+**Clear cache** (`POST /app/cache/purge`) and **Back up now**
+(`POST /app/manage/takeBackup`) answer with an operation that runs on
+Cloudways; the browser asks `GET /api/cloudways/operations/:id` every five
+seconds until it ends, since Cloudways allows 100 requests a minute per
+account. Each route answers 409 while its feature or the integration is off.
+No scheduled job contacts Cloudways.
 
 ## Static sites and Cloudflare
 

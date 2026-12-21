@@ -5,6 +5,11 @@ import type {
   BuildLog,
   CloudflareSettings,
   CloudflareWorker,
+  CloudwaysApp,
+  CloudwaysFeatures,
+  CloudwaysOperation,
+  CloudwaysSettings,
+  SiteHosting,
   SiteDeployments,
   BulkPluginResult,
   BulkUserResult,
@@ -397,6 +402,30 @@ export const saveCloudflareSettings = (token: string) =>
 export const deleteCloudflareSettings = () => request<CloudflareSettings>("/settings/cloudflare", { method: "DELETE" });
 
 export const fetchCloudflareWorkers = () => request<{ workers: CloudflareWorker[] }>("/cloudflare/workers");
+
+export const fetchCloudwaysSettings = () => request<CloudwaysSettings>("/settings/cloudways");
+
+export const saveCloudwaysSettings = (token: string) =>
+  request<CloudwaysSettings & { apps: number }>("/settings/cloudways", { method: "PUT", json: { token } });
+
+export const saveCloudwaysFeatures = (features: Partial<CloudwaysFeatures>) =>
+  request<CloudwaysSettings>("/settings/cloudways/features", { method: "PUT", json: features });
+
+export const deleteCloudwaysSettings = () => request<CloudwaysSettings>("/settings/cloudways", { method: "DELETE" });
+
+export const fetchCloudwaysApps = () => request<{ apps: CloudwaysApp[] }>("/cloudways/apps");
+
+export const fetchCloudwaysOperation = (id: string) => request<CloudwaysOperation>(`/cloudways/operations/${id}`);
+
+export const fetchHosting = (siteId: number) => request<SiteHosting>(`/sites/${siteId}/hosting`);
+
+/** Choose the Cloudways application for a site, or null to match by domain again. */
+export const setSiteHosting = (siteId: number, appId: string | null) =>
+  request<{ ok: true }>(`/sites/${siteId}/hosting`, { method: "PUT", json: { app_id: appId } });
+
+/** Clear the cache or start a backup; the operation tells when Cloudways has finished. */
+export const startHostingAction = (siteId: number, action: "cache" | "backup") =>
+  request<{ operation_id: string | null }>(`/sites/${siteId}/hosting/${action}`, { method: "POST" });
 
 /** Whether a static site is hosted on Cloudflare Workers and, if so, from which Worker. */
 export const setSiteCloudflare = (siteId: number, input: { hosted: boolean; account_id?: string; worker?: string }) =>

@@ -25,6 +25,11 @@ import type {
   BuildLog,
   CloudflareSettings,
   CloudflareWorker,
+  CloudwaysApp,
+  CloudwaysFeatures,
+  CloudwaysOperation,
+  CloudwaysSettings,
+  SiteHosting,
   SiteContent,
   RedirectCode,
   SeoPages,
@@ -94,6 +99,19 @@ import {
   loadCloudflareToken,
   saveCloudflareToken,
 } from "../cloudflare.ts";
+import {
+  CloudwaysError,
+  cloudwaysSettings,
+  deleteCloudways,
+  findApp,
+  listCloudwaysApps,
+  loadCloudways,
+  readCloudwaysOperation,
+  saveCloudwaysFeatures,
+  saveCloudwaysToken,
+  startCloudwaysAction,
+  type CloudwaysConfig,
+} from "../cloudways.ts";
 import {
   deleteUmamiConfig,
   listUmamiWebsites,
@@ -2168,6 +2186,114 @@ api.get("/sites/:id/builds/:buildId/logs", (c) =>
     );
   }),
 );
+
+/** Run a Cloudways request, turning its failures into messages for the page. */
+async function cloudwaysRequest(c: AppContext, request: (config: CloudwaysConfig) => Promise<Response>) {
+  try {
+    const config = await loadCloudways(c.env);
+    if (!config) return c.json({ error: "Connect Cloudways in Integrations first" }, 409);
+    return await request(config);
+  } catch (error) {
+    if (error instanceof CloudwaysError) {
+      return c.json({ error: error.message }, error.status === 400 ? 400 : 502);
+    }
+    if (error instanceof SecretsKeyError) return c.json({ error: error.message }, 500);
+    throw error;
+  }
+}
+
+api.get("/settings/cloudways", async (c) => c.json<CloudwaysSettings>(await cloudwaysSettings(c.env)));
+
+/** Save the Cloudways access token after checking that it can list servers. */
+api.put("/settings/cloudways", async (c) => {
+  const parsed = z.object({ token: z.string().trim().min(1).max(4000) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Enter a Cloudways access token" }, 400);
+  try {
+    const apps = await listCloudwaysApps(parsed.data.token);
+    await saveCloudwaysToken(c.env, parsed.data.token);
+    return c.json({ ...(await cloudwaysSettings(c.env)), apps: apps.length });
+  } catch (error) {
+    if (error instanceof CloudwaysError) return c.json({ error: error.message }, 400);
+    if (error instanceof SecretsKeyError) return c.json({ error: error.message }, 500);
+    throw error;
+  }
+});
+
+api.put("/settings/cloudways/features", async (c) => {
+  const parsed = z
+    .object({ cache: z.boolean().optional(), backups: z.boolean().optional() })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Choose which Cloudways features to use" }, 400);
+  if (!(await saveCloudwaysFeatures(c.env, parsed.data))) {
+    return c.json({ error: "Connect Cloudways in Integrations first" }, 409);
+  }
+  return c.json<CloudwaysSettings>(await cloudwaysSettings(c.env));
+});
+
+api.delete("/settings/cloudways", async (c) => {
+  await deleteCloudways(c.env);
+  return c.json<CloudwaysSettings>(await cloudwaysSettings(c.env));
+});
+
+api.get("/cloudways/apps", (c) =>
+  cloudwaysRequest(c, async ({ token }) => c.json<{ apps: CloudwaysApp[] }>({ apps: await listCloudwaysApps(token) })),
+);
+
+api.get("/cloudways/operations/:operationId{[0-9]+}", (c) =>
+  cloudwaysRequest(c, async ({ token }) =>
+    c.json<CloudwaysOperation>(await readCloudwaysOperation(token, c.req.param("operationId"))),
+  ),
+);
+
+/** A site's application on Cloudways: the one the owner chose, or the one serving its domain. */
+async function siteHosting(c: AppContext, token: string): Promise<SiteHosting | null> {
+  const id = siteId(c);
+  const site =
+    id &&
+    (await c.env.DB.prepare("SELECT url, cloudways_app_id FROM sites WHERE id = ?")
+      .bind(id)
+      .first<{ url: string; cloudways_app_id: string | null }>());
+  if (!site) return null;
+  return {
+    app: findApp(await listCloudwaysApps(token), site.url, site.cloudways_app_id),
+    chosen: !!site.cloudways_app_id,
+  };
+}
+
+api.get("/sites/:id/hosting", (c) =>
+  cloudwaysRequest(c, async ({ token }) => {
+    const hosting = await siteHosting(c, token);
+    return hosting ? c.json<SiteHosting>(hosting) : c.json({ error: "Site not found" }, 404);
+  }),
+);
+
+/** Choose the Cloudways application for a site, or null to match by domain again. */
+api.put("/sites/:id/hosting", async (c) => {
+  const parsed = z
+    .object({ app_id: z.string().trim().min(1).max(50).nullable() })
+    .safeParse(await c.req.json().catch(() => null));
+  const id = siteId(c);
+  if (!parsed.success || !id) return c.json({ error: "Invalid application" }, 400);
+  return cloudwaysRequest(c, async () => {
+    const result = await c.env.DB.prepare("UPDATE sites SET cloudways_app_id = ? WHERE id = ?")
+      .bind(parsed.data.app_id, id)
+      .run();
+    if (!result.meta.changes) return c.json({ error: "Site not found" }, 404);
+    return c.json({ ok: true });
+  });
+});
+
+const hostingAction = (action: keyof CloudwaysFeatures, name: string) => (c: AppContext) =>
+  cloudwaysRequest(c, async ({ token, features }) => {
+    if (!features[action]) return c.json({ error: `${name} is off for Cloudways in Integrations` }, 409);
+    const hosting = await siteHosting(c, token);
+    if (!hosting) return c.json({ error: "Site not found" }, 404);
+    if (!hosting.app) return c.json({ error: "Cloudways has no application for this site" }, 404);
+    return c.json({ operation_id: await startCloudwaysAction(token, action, hosting.app) });
+  });
+
+api.post("/sites/:id/hosting/cache", hostingAction("cache", "Clear cache"));
+api.post("/sites/:id/hosting/backup", hostingAction("backups", "Back up now"));
 
 /** Visitor numbers move all day, so they are kept only briefly, and never shown once old. */
 const ANALYTICS_CACHE = { maxAge: 300, staleOnError: false };

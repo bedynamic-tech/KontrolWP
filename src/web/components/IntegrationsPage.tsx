@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ChartColumnIcon, CloudIcon, SearchIcon, ShieldIcon } from "lucide-react";
+import { ChartColumnIcon, CloudIcon, SearchIcon, ServerIcon, ShieldIcon } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,20 +15,24 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { GoogleFeatures, GoogleSettings, UmamiMode } from "../../shared/types";
+import type { CloudwaysFeatures, CloudwaysSettings, GoogleFeatures, GoogleSettings, UmamiMode } from "../../shared/types";
 import {
   deleteCloudflareSettings,
+  deleteCloudwaysSettings,
   deleteGoogleClient,
   deleteGoogleSettings,
   deletePagespeedKey,
   deleteUmamiSettings,
   deleteWordfenceKey,
   fetchCloudflareSettings,
+  fetchCloudwaysSettings,
   fetchGoogleSettings,
   fetchPagespeedSettings,
   fetchUmamiSettings,
   fetchWordfenceSettings,
   saveCloudflareSettings,
+  saveCloudwaysFeatures,
+  saveCloudwaysSettings,
   saveGoogleClient,
   saveGoogleFeatures,
   savePagespeedKey,
@@ -44,6 +48,7 @@ import { SectionNav } from "./SectionNav";
 /** The services KontrolWP connects to for every site, in alphabetical order. */
 const INTEGRATIONS = [
   { value: "cloudflare", label: "Cloudflare", icon: <CloudIcon />, Card: CloudflareCard },
+  { value: "cloudways", label: "Cloudways", icon: <ServerIcon />, Card: CloudwaysCard },
   { value: "google", label: "Google", icon: <SearchIcon />, Card: GoogleCard },
   { value: "umami", label: "Umami", icon: <ChartColumnIcon />, Card: UmamiCard },
   { value: "wordfence", label: "Wordfence", icon: <ShieldIcon />, Card: WordfenceCard },
@@ -653,6 +658,144 @@ function CloudflareCard() {
             </Button>
           </div>
         </form>
+      )}
+    </IntegrationSection>
+  );
+}
+
+const CLOUDWAYS_FEATURES: { key: keyof CloudwaysFeatures; title: string; hint: string; needs: string }[] = [
+  {
+    key: "cache",
+    title: "Clear cache",
+    hint: "Adds a button to a site's Hosting tab that clears its application cache on Cloudways.",
+    needs: "POST /app/cache/purge",
+  },
+  {
+    key: "backups",
+    title: "Back up now",
+    hint: "Adds a button to a site's Hosting tab that backs up its files and database on Cloudways.",
+    needs: "POST /app/manage/takeBackup",
+  },
+];
+
+/** What KontrolWP may do on Cloudways besides reading, each switched on or off on its own. */
+function CloudwaysFeatureList(props: { features: CloudwaysFeatures }) {
+  const queryClient = useQueryClient();
+  const change = useMutation({
+    mutationFn: (next: Partial<CloudwaysFeatures>) => saveCloudwaysFeatures(next),
+    onSuccess: (result) => queryClient.setQueryData(["settings", "cloudways"], result),
+  });
+  return (
+    <div className="border-t">
+      <p className="px-4 pt-4 text-sm font-medium">Features</p>
+      <div className="divide-y px-4">
+        {CLOUDWAYS_FEATURES.map((feature) => (
+          <div key={feature.key} className="py-3">
+            <label className="flex cursor-pointer items-center gap-3">
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+                {feature.title}
+                <HelpTip>{feature.hint}</HelpTip>
+              </span>
+              <Switch
+                checked={(change.isPending ? change.variables[feature.key] : undefined) ?? props.features[feature.key]}
+                disabled={change.isPending}
+                onCheckedChange={(on) => change.mutate({ [feature.key]: on })}
+              />
+            </label>
+            {props.features[feature.key] && (
+              <p className="mt-1.5 text-xs text-muted-foreground">Needs in the access token: {feature.needs}</p>
+            )}
+          </div>
+        ))}
+      </div>
+      {change.error && <p className="px-4 pb-3 text-sm text-destructive">{change.error.message}</p>}
+    </div>
+  );
+}
+
+function CloudwaysCard() {
+  const queryClient = useQueryClient();
+  const settings = useQuery({
+    queryKey: ["settings", "cloudways"],
+    queryFn: fetchCloudwaysSettings,
+    refetchInterval: false,
+  });
+  const [token, setToken] = useState("");
+  const refresh = (result: CloudwaysSettings) => {
+    setToken("");
+    queryClient.setQueryData(["settings", "cloudways"], { configured: result.configured, features: result.features });
+    queryClient.removeQueries({ queryKey: ["cloudways"] });
+    queryClient.removeQueries({ queryKey: ["hosting"] });
+    queryClient.invalidateQueries({ queryKey: ["site"] });
+  };
+  const save = useMutation({ mutationFn: () => saveCloudwaysSettings(token.trim()), onSuccess: refresh });
+  const disconnect = useMutation({
+    mutationFn: deleteCloudwaysSettings,
+    onSuccess: (result) => {
+      save.reset();
+      refresh(result);
+    },
+  });
+
+  return (
+    <IntegrationSection
+      configured={settings.data?.configured}
+      onDisable={() => disconnect.mutateAsync()}
+      title="Cloudways"
+      hint={
+        settings.data?.configured
+          ? "Connected. A site hosted on Cloudways has a Hosting tab, from the Cloudways application with the same domain."
+          : "Connect Cloudways to see the server behind each site hosted there, clear its cache and back it up."
+      }
+    >
+      {settings.isPending ? (
+        <div className="space-y-3 p-4">
+          <Skeleton className="h-8 w-full" />
+        </div>
+      ) : settings.error ? (
+        <p className="px-4 py-6 text-sm text-destructive">{settings.error.message}</p>
+      ) : (
+        <>
+          <form
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              save.mutate();
+            }}
+            className="space-y-4 p-4"
+          >
+            <label className="block space-y-1.5">
+              <span className="flex items-center gap-1.5 text-sm font-medium">
+                Access token
+                <HelpTip>
+                  In Cloudways, the account owner opens API Integration from the profile menu and creates an access
+                  token. Read-only access shows the server. The features below need Full access, or Limited access with
+                  GET /server, GET /operation and the endpoints they list. The token is stored encrypted and never shown
+                  again.
+                </HelpTip>
+              </span>
+              <Input
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder={settings.data.configured ? "Saved; enter a new token to replace it" : "Cloudways access token"}
+                required={!settings.data.configured}
+                autoComplete="off"
+              />
+            </label>
+            {save.error && <p className="text-sm text-destructive">{save.error.message}</p>}
+            {save.isSuccess && (
+              <p className="text-sm text-muted-foreground">
+                Connected. Cloudways lists {save.data.apps} {save.data.apps === 1 ? "application" : "applications"}.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" size="sm" loading={save.isPending} disabled={!token.trim()}>
+                {save.isPending ? "Checking..." : "Save and test"}
+              </Button>
+            </div>
+          </form>
+          {settings.data.configured && <CloudwaysFeatureList features={settings.data.features} />}
+        </>
       )}
     </IntegrationSection>
   );
