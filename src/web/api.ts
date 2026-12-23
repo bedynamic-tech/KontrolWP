@@ -558,6 +558,8 @@ export const removeRobotsFile = (siteId: number) =>
 export const saveSeoTools = (siteId: number, settings: SeoToolsSettings) =>
   request<SeoTools>(`/sites/${siteId}/seo/tools`, { method: "PUT", json: settings });
 export const fetchIndexNow = (siteId: number) => request<IndexNow>(`/sites/${siteId}/seo/indexnow`);
+export const switchIndexNow = (siteId: number, enabled: boolean) =>
+  request<IndexNow>(`/sites/${siteId}/seo/indexnow`, { method: "PUT", json: { enabled } });
 export const submitIndexNow = (siteId: number, submit: IndexNowSubmit) =>
   request<IndexNow>(`/sites/${siteId}/seo/indexnow`, { method: "POST", json: submit });
 export const fetchSeoContent = (siteId: number) => request<SeoContent>(`/sites/${siteId}/seo/content`);

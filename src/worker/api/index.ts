@@ -180,6 +180,7 @@ import { saveLoginUrl, siteLoginUrl } from "../sites/login-url.ts";
 import { saveLoginLogo, siteLoginLogo } from "../sites/login-logo.ts";
 import { createSitePost, sitePostForm, uploadSiteImage } from "../sites/posts.ts";
 import { listSeoPages, saveSeoPage, saveSeoSettings, scoreSeoPage, SeoError, siteSeo } from "../sites/seo.ts";
+import { staticIndexNow, submitStaticIndexNow, switchStaticIndexNow } from "../sites/static-indexnow.ts";
 import { SeoAuditError, scanSeoNow, siteSeoAudit } from "../sites/seo-audit.ts";
 import {
   AccessibilityError,
@@ -343,7 +344,7 @@ api.use("/sites/:id/*", async (c, next) => {
 const routedPath = (c: AppContext) => c.req.path.replace(/^\/api/, "");
 
 const WORDPRESS_ONLY =
-  /^\/sites\/\d+\/(plugins|users|links\/unlink|content|posts|media|security|seo|admins|magic-login|comments|updates|updates-excluded|update-emails|maintenance|login-url|login-logo|core-auto-update|connection-key)(\/|$)/;
+  /^\/sites\/\d+\/(plugins|users|links\/unlink|content|posts|media|security|seo(?!\/indexnow$)|admins|magic-login|comments|updates|updates-excluded|update-emails|maintenance|login-url|login-logo|core-auto-update|connection-key)(\/|$)/;
 api.use("/sites/:id/*", async (c, next) => {
   if (WORDPRESS_ONLY.test(routedPath(c))) {
     const row = await c.env.DB.prepare("SELECT kind FROM sites WHERE id = ?")
@@ -1570,7 +1571,21 @@ api.post("/sites/:id/seo/tools/remove-robots-file", async (c) =>
 );
 
 /** What was sent to IndexNow lately, and whether the site serves its key file. */
-api.get("/sites/:id/seo/indexnow", async (c) => redirectsCall(c, (site, credentials) => siteIndexNow(site, credentials)));
+api.get("/sites/:id/seo/indexnow", async (c) => 
+  redirectsCall(c, (site, credentials) =>
+    site.kind === "static" ? staticIndexNow(c.env, site) : siteIndexNow(site, credentials),
+  ),
+);
+
+/** Switch instant indexing on or off for a static site. WordPress sites save it with their SEO tools. */
+api.put("/sites/:id/seo/indexnow", async (c) => {
+  const parsed = z.object({ enabled: z.boolean() }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Invalid settings" }, 400);
+  return redirectsCall(c, async (site) => {
+    if (site.kind !== "static") throw new SeoError("This is for static sites.", 400);
+    return switchStaticIndexNow(c.env, site, parsed.data.enabled);
+  });
+});
 
 const indexNowBody = z.union([
   z.object({ all: z.literal(true) }),
@@ -1581,7 +1596,11 @@ const indexNowBody = z.union([
 api.post("/sites/:id/seo/indexnow", async (c) => {
   const parsed = indexNowBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: `Enter between 1 and ${MAX_INDEXNOW_URLS} addresses` }, 400);
-  return redirectsCall(c, (site, credentials) => submitIndexNow(site, credentials, parsed.data));
+  return redirectsCall(c, (site, credentials) =>
+    site.kind === "static"
+      ? submitStaticIndexNow(c.env, site, parsed.data)
+      : submitIndexNow(site, credentials, parsed.data),
+  );
 });
 
 api.put("/sites/:id/seo/tools", async (c) => {

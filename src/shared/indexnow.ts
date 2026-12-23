@@ -15,7 +15,7 @@ export function indexNowResult(status: number | null): { ok: boolean; text: stri
     case 202:
       return { ok: true, text: "Received; the key is being checked." };
     case 0:
-      return { ok: false, text: "The site could not reach IndexNow." };
+      return { ok: false, text: "IndexNow could not be reached." };
     case 403:
       return { ok: false, text: "Refused: search engines could not confirm the key file." };
     case 422:

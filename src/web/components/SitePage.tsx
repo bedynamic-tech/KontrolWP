@@ -66,7 +66,6 @@ import { SnippetsTab } from "./SnippetsTab";
 import { DatabaseTab } from "./DatabaseTab";
 import { SearchConsoleSection } from "./SearchConsoleSection";
 import { SectionNav, type NavGroup, type NavItem } from "./SectionNav";
-import { SeoAuditTab } from "./SeoAuditTab";
 import { SeoTab, useSeoViews } from "./SeoTab";
 import { FeatureSwitchRow } from "./FeatureSwitchRow";
 import {
@@ -313,7 +312,7 @@ export function SitePage() {
     ...(isStatic ? [] : [{ value: "database", label: "Database", icon: <DatabaseIcon /> }]),
     ...(site.uptime_excluded ? [] : [{ value: "uptime", label: "Uptime", icon: <ActivityIcon /> }]),
     ...(performanceOn ? [{ value: "performance", label: "Performance", icon: <GaugeIcon /> }] : []),
-    { value: "seo", label: "SEO", icon: <SearchIcon />, ...(isStatic ? {} : { children: seoViews }) },
+    { value: "seo", label: "SEO", icon: <SearchIcon />, children: seoViews },
     ...(isStatic ? [] : [{ value: "branding", label: "Branding", icon: <PaletteIcon /> }]),
     ...(isStatic ? [] : [{ value: "maintenance", label: "Maintenance", icon: <WrenchIcon /> }]),
     ...(isStatic || site.security_excluded ? [] : [{ value: "security", label: "Security", icon: <ShieldCheckIcon /> }]),
@@ -609,7 +608,7 @@ export function SitePage() {
           {tab === "seo" && (
             <div className={TAB_CLASS}>
               <ErrorBoundary label="The SEO tab">
-                {isStatic ? <SeoAuditTab site={site} /> : <SeoTab site={site} view={seoView} onView={(view) => setTab("seo", view)} />}
+                <SeoTab site={site} view={seoView} onView={(view) => setTab("seo", view)} />
               </ErrorBoundary>
             </div>
           )}

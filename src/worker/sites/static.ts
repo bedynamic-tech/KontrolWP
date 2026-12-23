@@ -4,6 +4,7 @@ import type { SiteDeployment } from "../../shared/types.ts";
 import { findIcon } from "./icons.ts";
 import { decode, meta } from "./seo-audit-check.ts";
 import { SecretsKeyError } from "./secrets.ts";
+import { checkStaticIndexNow } from "./static-indexnow.ts";
 import type { SyncResult } from "./sync.ts";
 
 const TIMEOUT_MS = 10_000;
@@ -105,6 +106,7 @@ async function runStaticSync(env: Env, siteId: number): Promise<SyncResult> {
   )
     .bind(Math.floor(Date.now() / 1000), icon, siteId)
     .run();
+  await checkStaticIndexNow(env, site);
   return { ok: true };
 }
 
