@@ -48,6 +48,7 @@ import type {
   UmamiSettings,
 } from "../../shared/types.ts";
 import {
+  MAX_INDEXNOW_URLS,
   MAX_LLMS_TEXT,
   MAX_SCHEMA_LINKS,
   MAX_REDIRECT_IMPORT,
@@ -170,7 +171,7 @@ import {
   setRedirectSettings,
 } from "../sites/redirects.ts";
 import { saveSeoContent, siteSeoContent } from "../sites/seo-content.ts";
-import { removeRobotsFile, saveSeoTools, siteSeoTools } from "../sites/seo-tools.ts";
+import { removeRobotsFile, saveSeoTools, siteIndexNow, siteSeoTools, submitIndexNow } from "../sites/seo-tools.ts";
 import { saveSnippets, siteSnippets } from "../sites/snippets.ts";
 import { cleanDatabase, siteDatabase } from "../sites/database.ts";
 import { saveUpdateEmails, siteUpdateEmails } from "../sites/update-emails.ts";
@@ -1567,6 +1568,21 @@ const seoToolsBody = z.object({
 api.post("/sites/:id/seo/tools/remove-robots-file", async (c) =>
   redirectsCall(c, (site, credentials) => removeRobotsFile(c.env, site, credentials)),
 );
+
+/** What was sent to IndexNow lately, and whether the site serves its key file. */
+api.get("/sites/:id/seo/indexnow", async (c) => redirectsCall(c, (site, credentials) => siteIndexNow(site, credentials)));
+
+const indexNowBody = z.union([
+  z.object({ all: z.literal(true) }),
+  z.object({ urls: z.array(z.string().min(1).max(2000)).min(1).max(MAX_INDEXNOW_URLS) }),
+]);
+
+/** Submit pages to IndexNow now. */
+api.post("/sites/:id/seo/indexnow", async (c) => {
+  const parsed = indexNowBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: `Enter between 1 and ${MAX_INDEXNOW_URLS} addresses` }, 400);
+  return redirectsCall(c, (site, credentials) => submitIndexNow(site, credentials, parsed.data));
+});
 
 api.put("/sites/:id/seo/tools", async (c) => {
   const parsed = seoToolsBody.safeParse(await c.req.json().catch(() => null));

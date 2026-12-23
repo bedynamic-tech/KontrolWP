@@ -32,6 +32,7 @@ import { HelpTip } from "./HelpTip";
 import { MigrateTab } from "./MigrateTab";
 import { NotFoundTab, RedirectsTab } from "./RedirectsTab";
 import { SeoContentTab } from "./SeoContentTab";
+import { InstantIndexingTab } from "./InstantIndexing";
 import { ToolsTab } from "./ToolsTab";
 import { Spinner } from "./Spinner";
 import { EmptyRow, Section } from "./Section";
@@ -1335,19 +1336,20 @@ function SeoSettingsPanel(props: { site: SiteSummary; onMigrate: () => void }) {
 }
 
 /** Views that are hidden while SEO Management is off. */
-const SEO_NEEDS_SEO = ["redirects", "404", "content", "tools"];
+const SEO_NEEDS_SEO = ["redirects", "404", "content", "indexing", "tools"];
 
 export const SEO_VIEWS = [
   { value: "settings", label: "Settings" },
   { value: "redirects", label: "Redirects" },
   { value: "404", label: "404 log" },
   { value: "content", label: "Content" },
+  { value: "indexing", label: "Instant indexing" },
   { value: "tools", label: "Verification and files" },
   { value: "migrate", label: "Import" },
 ];
 
 /**
- * The SEO views this site has. Redirects, the 404 log, Content and Tools belong to KontrolWP SEO,
+ * The SEO views this site has. Redirects, the 404 log, Content, Instant indexing and Tools belong to KontrolWP SEO,
  * so they are hidden until SEO Management is on. Import stays: it is how a site brings another
  * plugin's settings in.
  */
@@ -1370,6 +1372,8 @@ export function SeoTab(props: { site: SiteSummary; view: string; onView: (view: 
       return <NotFoundTab site={props.site} />;
     case "content":
       return <SeoContentTab site={props.site} />;
+    case "indexing":
+      return <InstantIndexingTab site={props.site} />;
     case "tools":
       return <ToolsTab site={props.site} />;
     case "migrate":

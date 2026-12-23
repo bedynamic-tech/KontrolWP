@@ -22,6 +22,15 @@ class KontrolWP_Connect_SEO_Tools {
 	/** The two texts, read only when their file is asked for. */
 	const TEXTS_OPTION = 'kontrolwp_connect_seo_tools_texts';
 
+	/** The latest IndexNow submissions, newest first. Not autoloaded. */
+	const INDEXNOW_LOG = 'kontrolwp_connect_indexnow_log';
+
+	const INDEXNOW_LOG_SIZE = 20;
+	/** Addresses one request from the dashboard may name. */
+	const INDEXNOW_MAX_URLS = 100;
+	/** Pages sent when the whole site is submitted; IndexNow itself takes 10,000 at a time. */
+	const INDEXNOW_MAX_ALL = 5000;
+
 	const MAX_ROBOTS = 5000;
 	const MAX_LLMS   = 20000;
 
@@ -54,6 +63,8 @@ class KontrolWP_Connect_SEO_Tools {
 			'/seo/tools'      => 'report_route',
 			'/seo/tools/save' => 'save_route',
 			'/seo/tools/remove-robots-file' => 'remove_robots_file_route',
+			'/seo/indexnow'        => 'indexnow_route',
+			'/seo/indexnow/submit' => 'indexnow_submit_route',
 		) as $path => $method ) {
 			register_rest_route(
 				$ns,
@@ -190,6 +201,46 @@ class KontrolWP_Connect_SEO_Tools {
 		);
 	}
 
+	/**
+	 * The full address of a page on this site from what was typed: a whole
+	 * address or a path like /about. Empty when it is not on this site, since
+	 * IndexNow refuses a batch that names another host.
+	 */
+	public static function indexnow_url( $value, $home ) {
+		$value = trim( (string) $value );
+		$site  = parse_url( $home ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
+		if ( '' === $value || strlen( $value ) > 2000 || preg_match( '/[\s\x00-\x1F\x7F<>"\\\\]/', $value ) || empty( $site['host'] ) ) {
+			return '';
+		}
+		$origin = $site['scheme'] . '://' . $site['host'] . ( isset( $site['port'] ) ? ':' . $site['port'] : '' );
+		if ( '/' === $value[0] ) {
+			if ( 0 === strpos( $value, '//' ) ) {
+				return '';
+			}
+			$value = $origin . $value;
+		}
+		$url = parse_url( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
+		if ( ! is_array( $url ) || empty( $url['scheme'] ) || empty( $url['host'] ) || isset( $url['user'] ) || ! in_array( strtolower( $url['scheme'] ), array( 'http', 'https' ), true ) ) {
+			return '';
+		}
+		if ( strtolower( $url['host'] ) !== strtolower( $site['host'] ) || ( isset( $url['port'] ) ? $url['port'] : 0 ) !== ( isset( $site['port'] ) ? $site['port'] : 0 ) ) {
+			return '';
+		}
+		// A site in a folder can only speak for addresses inside that folder.
+		$base = isset( $site['path'] ) ? rtrim( $site['path'], '/' ) : '';
+		$path = isset( $url['path'] ) ? $url['path'] : '/';
+		if ( '' !== $base && $path !== $base && 0 !== strpos( $path, $base . '/' ) ) {
+			return '';
+		}
+		return (string) preg_replace( '/#.*$/', '', $value );
+	}
+
+	/** The submissions list with a new one at the front, cut to size. */
+	public static function indexnow_log_add( $log, $entry ) {
+		array_unshift( $log, $entry );
+		return array_slice( $log, 0, self::INDEXNOW_LOG_SIZE );
+	}
+
 	/* ---- Storage ---- */
 
 	public static function settings() {
@@ -258,7 +309,10 @@ class KontrolWP_Connect_SEO_Tools {
 			add_action( 'template_redirect', array( __CLASS__, 'serve_files' ), 0 );
 		}
 		if ( $settings['indexnow'] && '' !== $settings['indexnow_key'] ) {
+			add_action( 'wp_trash_post', array( __CLASS__, 'indexnow_remember' ) );
+			add_action( 'pre_post_update', array( __CLASS__, 'indexnow_remember' ) );
 			add_action( 'transition_post_status', array( __CLASS__, 'indexnow_post' ), 20, 3 );
+			add_action( 'before_delete_post', array( __CLASS__, 'indexnow_deleted' ) );
 		}
 	}
 
@@ -375,34 +429,127 @@ class KontrolWP_Connect_SEO_Tools {
 		return $out;
 	}
 
-	/** Tell search engines that join IndexNow when published content appears, changes or is removed. */
-	public static function indexnow_post( $new_status, $old_status, $post ) {
-		static $sent = array();
-		$settings = self::settings();
-		$public   = 'publish' === $new_status || ( 'publish' === $old_status && 'publish' !== $new_status );
-		if ( ! $public || ! ( $post instanceof WP_Post ) || 'attachment' === $post->post_type || ! is_post_type_viewable( $post->post_type ) || '0' === (string) get_option( 'blog_public', '1' ) ) {
+	/** Addresses published content had before this request changed it: post ID => address. */
+	private static $indexnow_links = array();
+
+	/**
+	 * Keep a published post's address before it changes. Once it is a draft or
+	 * in the trash WordPress gives another address, which no search engine has.
+	 */
+	public static function indexnow_remember( $post_id ) {
+		$post = get_post( $post_id );
+		// Trashing renames the slug before pre_post_update; the address was kept on wp_trash_post.
+		if ( ! $post || 'publish' !== $post->post_status || '__trashed' === substr( $post->post_name, -9 ) ) {
 			return;
+		}
+		self::$indexnow_links[ $post->ID ] = (string) get_permalink( $post );
+	}
+
+	/** Whether search engines may hear about this content at all. */
+	private static function indexnow_allows( $post ) {
+		if ( ! ( $post instanceof WP_Post ) || 'attachment' === $post->post_type || ! is_post_type_viewable( $post->post_type ) || '0' === (string) get_option( 'blog_public', '1' ) ) {
+			return false;
 		}
 		$seo = KontrolWP_Connect_SEO::settings();
-		if ( in_array( $post->post_type, $seo['hidden_types'], true ) || ( 'publish' === $new_status && get_post_meta( $post->ID, KontrolWP_Connect_SEO::META_NOINDEX, true ) ) ) {
+		return ! in_array( $post->post_type, $seo['hidden_types'], true );
+	}
+
+	/** Tell search engines that join IndexNow when published content appears, changes, moves or is removed. */
+	public static function indexnow_post( $new_status, $old_status, $post ) {
+		$published = 'publish' === $new_status;
+		if ( ( ! $published && 'publish' !== $old_status ) || ! self::indexnow_allows( $post ) ) {
 			return;
 		}
-		$url = get_permalink( $post );
-		$host = wp_parse_url( home_url(), PHP_URL_HOST );
-		if ( ! $url || ! $host || isset( $sent[ $post->ID ] ) || get_transient( 'kontrolwp_connect_indexnow_' . $post->ID ) ) {
+		if ( $published && get_post_meta( $post->ID, KontrolWP_Connect_SEO::META_NOINDEX, true ) ) {
 			return;
 		}
-		$sent[ $post->ID ] = true;
-		set_transient( 'kontrolwp_connect_indexnow_' . $post->ID, 1, MINUTE_IN_SECONDS );
-		wp_remote_post(
+		$before = isset( self::$indexnow_links[ $post->ID ] ) ? self::$indexnow_links[ $post->ID ] : '';
+		$now    = (string) get_permalink( $post );
+		// A changed address is sent with the old one, so the old one is dropped sooner.
+		$urls = $published ? array( $now, $before ) : array( '' !== $before ? $before : $now );
+		self::indexnow_notify( $post->ID, array_values( array_unique( array_filter( $urls ) ) ), $published );
+	}
+
+	/** Published content deleted for good without going through the trash. */
+	public static function indexnow_deleted( $post_id ) {
+		$post = get_post( $post_id );
+		if ( $post && 'publish' === $post->post_status && self::indexnow_allows( $post ) ) {
+			self::indexnow_notify( $post->ID, array_filter( array( (string) get_permalink( $post ) ) ), false );
+		}
+	}
+
+	/** Send one post's addresses without making the editor wait, at most once a minute for the same change. */
+	private static function indexnow_notify( $post_id, $urls, $published ) {
+		$recent = 'kontrolwp_connect_indexnow_' . $post_id . ( $published ? '' : '_removed' );
+		if ( ! $urls || ( 1 === count( $urls ) && get_transient( $recent ) ) ) {
+			return;
+		}
+		set_transient( $recent, 1, MINUTE_IN_SECONDS );
+		self::indexnow_send( $urls, false );
+	}
+
+	/**
+	 * Submit addresses to IndexNow and note it in the log. A blocking send
+	 * records the HTTP status (0 when IndexNow could not be reached); otherwise
+	 * the answer is not known and the status is null.
+	 */
+	private static function indexnow_send( $urls, $blocking ) {
+		$settings = self::settings();
+		$response = wp_remote_post(
 			'https://api.indexnow.org/indexnow',
 			array(
-				'blocking' => false,
-				'timeout'  => 3,
+				'blocking' => $blocking,
+				'timeout'  => $blocking ? 15 : 3,
 				'headers'  => array( 'Content-Type' => 'application/json; charset=utf-8' ),
-				'body'     => wp_json_encode( self::indexnow_payload( $host, $settings['indexnow_key'], home_url( '/' . $settings['indexnow_key'] . '.txt' ), array( $url ) ) ),
+				'body'     => wp_json_encode( self::indexnow_payload( wp_parse_url( home_url(), PHP_URL_HOST ), $settings['indexnow_key'], home_url( '/' . $settings['indexnow_key'] . '.txt' ), $urls ) ),
 			)
 		);
+		$entry = array(
+			'at'     => time(),
+			'auto'   => ! $blocking,
+			'count'  => count( $urls ),
+			'url'    => (string) reset( $urls ),
+			'status' => $blocking ? ( is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response ) ) : null,
+		);
+		update_option( self::INDEXNOW_LOG, self::indexnow_log_add( self::indexnow_log(), $entry ), false );
+		return $entry;
+	}
+
+	private static function indexnow_log() {
+		$log = get_option( self::INDEXNOW_LOG, array() );
+		return is_array( $log ) ? $log : array();
+	}
+
+	/** Every published page search engines may list, newest change first, with the home page in front. */
+	private static function indexnow_all_urls() {
+		$seo   = KontrolWP_Connect_SEO::settings();
+		$types = array_diff( array_filter( get_post_types( array( 'public' => true ) ), 'is_post_type_viewable' ), array( 'attachment' ), $seo['hidden_types'] );
+		$urls  = array( home_url( '/' ) );
+		for ( $page = 1; $types && count( $urls ) < self::INDEXNOW_MAX_ALL; $page++ ) {
+			$posts = get_posts(
+				KontrolWP_Connect_SEO::sitemap_posts_query(
+					array(
+						'post_type'        => array_values( $types ),
+						'post_status'      => 'publish',
+						'posts_per_page'   => 500,
+						'paged'            => $page,
+						'orderby'          => array(
+							'modified' => 'DESC',
+							'ID'       => 'DESC',
+						),
+						'has_password'     => false,
+						'suppress_filters' => true,
+					)
+				)
+			);
+			foreach ( $posts as $post ) {
+				$urls[] = (string) get_permalink( $post );
+			}
+			if ( count( $posts ) < 500 ) {
+				break;
+			}
+		}
+		return array_slice( array_values( array_unique( array_filter( $urls ) ) ), 0, self::INDEXNOW_MAX_ALL );
 	}
 
 	/* ---- Dashboard routes ---- */
@@ -462,6 +609,72 @@ class KontrolWP_Connect_SEO_Tools {
 
 	public static function report_route() {
 		return self::report();
+	}
+
+	/** Why nothing can be submitted right now, or an empty string. */
+	private static function indexnow_blocked() {
+		$seo      = KontrolWP_Connect_SEO::settings();
+		$settings = self::settings();
+		$conflict = KontrolWP_Connect_SEO::conflict();
+		if ( '' !== $conflict ) {
+			return $conflict . ' is active on this site, so KontrolWP does not submit pages.';
+		}
+		if ( empty( $seo['enabled'] ) || ! $settings['indexnow'] || '' === $settings['indexnow_key'] ) {
+			return 'Switch on instant indexing for this site first.';
+		}
+		if ( '0' === (string) get_option( 'blog_public', '1' ) ) {
+			return 'WordPress is set to discourage search engines, so there is nothing to submit.';
+		}
+		return '';
+	}
+
+	/** The latest submissions, and the key file search engines check. */
+	public static function indexnow_route() {
+		$settings = self::settings();
+		$blocked  = self::indexnow_blocked();
+		return array(
+			'blocked' => $blocked,
+			'key_url' => '' === $blocked ? home_url( '/' . $settings['indexnow_key'] . '.txt' ) : '',
+			'log'     => self::indexnow_log(),
+		);
+	}
+
+	/** Submit the named addresses, or every page when `all` is set, and wait for the answer. */
+	public static function indexnow_submit_route( $request ) {
+		$blocked = self::indexnow_blocked();
+		if ( '' !== $blocked ) {
+			return new WP_Error( 'kontrolwp_indexnow_off', $blocked, array( 'status' => 409 ) );
+		}
+		$body = $request->get_json_params();
+		$body = is_array( $body ) ? $body : array();
+		if ( ! empty( $body['all'] ) ) {
+			if ( get_transient( 'kontrolwp_connect_indexnow_all' ) ) {
+				return new WP_Error( 'kontrolwp_indexnow_recent', 'All pages were submitted a moment ago. Wait 10 minutes before doing it again, or search engines may ignore the site.', array( 'status' => 429 ) );
+			}
+			$urls = self::indexnow_all_urls();
+		} else {
+			$given = isset( $body['urls'] ) && is_array( $body['urls'] ) ? array_filter( $body['urls'], 'is_string' ) : array();
+			$urls  = array();
+			foreach ( $given as $value ) {
+				$url = self::indexnow_url( $value, home_url() );
+				if ( '' === $url ) {
+					return new WP_Error( 'kontrolwp_indexnow_url', '"' . sanitize_text_field( substr( $value, 0, 200 ) ) . '" is not an address on this site.', array( 'status' => 400 ) );
+				}
+				$urls[] = $url;
+			}
+			$urls = array_values( array_unique( $urls ) );
+			if ( ! $urls ) {
+				return new WP_Error( 'kontrolwp_indexnow_url', 'Enter at least one address.', array( 'status' => 400 ) );
+			}
+			if ( count( $urls ) > self::INDEXNOW_MAX_URLS ) {
+				return new WP_Error( 'kontrolwp_indexnow_url', 'Submit up to ' . self::INDEXNOW_MAX_URLS . ' addresses at a time.', array( 'status' => 400 ) );
+			}
+		}
+		$entry = self::indexnow_send( $urls, true );
+		if ( ! empty( $body['all'] ) && in_array( $entry['status'], array( 200, 202 ), true ) ) {
+			set_transient( 'kontrolwp_connect_indexnow_all', 1, 10 * MINUTE_IN_SECONDS );
+		}
+		return self::indexnow_route();
 	}
 
 	/** The real robots.txt in the site folder, as far as the dashboard shows it; empty when there is none. */

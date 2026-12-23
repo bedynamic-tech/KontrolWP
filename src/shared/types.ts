@@ -1228,6 +1228,35 @@ export interface SeoTools {
   live?: { llms?: SeoFileCheck; robots?: SeoFileCheck };
 }
 
+/** One time addresses were sent to IndexNow. */
+export interface IndexNowSubmission {
+  /** Unix seconds. */
+  at: number;
+  /** Sent by the site itself when content changed, rather than from the dashboard. */
+  auto: boolean;
+  count: number;
+  /** The address, or the first of several. */
+  url: string;
+  /** IndexNow's HTTP answer, 0 when it could not be reached, null when the site did not wait for it. */
+  status: number | null;
+}
+
+export interface IndexNow {
+  /** Why nothing can be submitted right now; empty when it can. */
+  blocked: string;
+  /** The key file search engines check, while submitting is possible. */
+  key_url: string;
+  /** The latest submissions, newest first. */
+  log: IndexNowSubmission[];
+  /** What the dashboard saw when it asked the live site for the key file. */
+  live?: SeoFileCheck;
+}
+
+export type IndexNowSubmit = { all: true } | { urls: string[] };
+
+/** Addresses one submission may name; the plugin checks the same. */
+export const MAX_INDEXNOW_URLS = 100;
+
 /** The result of fetching one of a site's files from the public internet. */
 export interface SeoFileCheck {
   ok: boolean;
