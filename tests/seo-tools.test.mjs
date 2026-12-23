@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { saveSeoTools, siteSeoTools } from "../src/worker/sites/seo-tools.ts";
+import { indexNowResult, parseIndexNowUrls } from "../src/shared/indexnow.ts";
+import { saveSeoTools, siteIndexNow, siteSeoTools, submitIndexNow } from "../src/worker/sites/seo-tools.ts";
 import { SeoError } from "../src/worker/sites/seo.ts";
 
 const site = (extra = {}) => ({
@@ -119,4 +120,47 @@ test("a page or an error is not the file", async () => {
     (await probeWith(new Response("no", { status: 404 }))).detail,
     /404/,
   );
+});
+
+test("submitting pages is refused for static sites and plugins without it", async () => {
+  await assert.rejects(submitIndexNow(site({ kind: "static" }), credentials, { all: true }), SeoError);
+  await assert.rejects(submitIndexNow(site({ plugin_version: "0.48.0" }), credentials, { all: true }), /0\.49\.0/);
+  await assert.rejects(siteIndexNow(site({ plugin_version: "0.48.0" }), credentials), /0\.49\.0/);
+});
+
+test("a submission goes to the site, and the key file is checked when the list is read", async () => {
+  const real = globalThis.fetch;
+  const calls = [];
+  const answer = { blocked: "", key_url: "https://a.test/key.txt", log: [] };
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/key.txt")) return new Response("no", { status: 404 });
+    calls.push({ path: new URL(url).searchParams.get("rest_route") ?? new URL(url).pathname, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify(answer), { headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const current = site({ plugin_version: "0.49.0" });
+    assert.deepEqual(await submitIndexNow(current, credentials, { urls: ["/a"] }), answer);
+    assert.match(calls[0].path, /seo\/indexnow\/submit$/);
+    assert.deepEqual(calls[0].body, { urls: ["/a"] });
+    const read = await siteIndexNow(current, credentials);
+    assert.match(calls[1].path, /seo\/indexnow$/);
+    assert.equal(read.live.ok, false);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("typed addresses are split, tidied and not repeated", () => {
+  assert.deepEqual(parseIndexNowUrls(" /a \n\nabout\n/a\na.test/b\nhttps://a.test/c\n"), [
+    "/a",
+    "/about",
+    "https://a.test/b",
+    "https://a.test/c",
+  ]);
+  assert.deepEqual(parseIndexNowUrls(" \n"), []);
+});
+
+test("only accepted, pending and unawaited submissions read as fine", () => {
+  for (const status of [200, 202, null]) assert.equal(indexNowResult(status).ok, true);
+  for (const status of [0, 400, 403, 422, 429, 500]) assert.equal(indexNowResult(status).ok, false);
 });

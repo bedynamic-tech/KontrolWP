@@ -112,3 +112,24 @@ test("an IndexNow submission names the host, key and key file", { skip }, () => 
     },
   );
 });
+
+test("only addresses on the site can be submitted", { skip }, () => {
+  const url = (value, home = "https://a.test") => call("indexnow_url", value, home);
+  assert.equal(url("/about"), "https://a.test/about");
+  assert.equal(url(" https://A.test/x?y=1#part "), "https://A.test/x?y=1");
+  assert.equal(url("https://a.test"), "https://a.test");
+  for (const bad of ["", "about", "//b.test/x", "https://b.test/", "https://a.test.b.test/", "ftp://a.test/", "https://u@a.test/", "https://a.test:8443/", "/a b", "javascript:alert(1)", "/a\\b"]) {
+    assert.equal(url(bad), "", bad);
+  }
+  assert.equal(url("/blog/x", "https://a.test/blog"), "https://a.test/blog/x");
+  assert.equal(url("/other", "https://a.test/blog"), "");
+  assert.equal(url("/blogger", "https://a.test/blog"), "");
+  assert.equal(url("/x", "http://a.test:8080"), "http://a.test:8080/x");
+});
+
+test("the submissions list keeps the latest 20, newest first", { skip }, () => {
+  const log = call("indexnow_log_add", Array.from({ length: 20 }, (_, i) => ({ at: 20 - i })), { at: 21 });
+  assert.equal(log.length, 20);
+  assert.equal(log[0].at, 21);
+  assert.equal(log.at(-1).at, 2);
+});

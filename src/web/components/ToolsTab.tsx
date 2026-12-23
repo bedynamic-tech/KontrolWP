@@ -166,7 +166,7 @@ export function CheckRow(props: {
   );
 }
 
-/** Site verification codes, robots.txt, llms.txt and IndexNow. */
+/** Site verification codes, robots.txt and llms.txt. */
 export function ToolsTab(props: { site: SiteSummary }) {
   const { site } = props;
   const queryClient = useQueryClient();
@@ -237,7 +237,7 @@ export function ToolsTab(props: { site: SiteSummary }) {
             </div>
           ) : undefined
         }
-        hint="Codes and files that search engines and AI tools look for. KontrolWP answers for robots.txt, llms.txt and the IndexNow key itself, so nothing is written to the site's files."
+        hint="Codes and files that search engines and AI tools look for. KontrolWP answers for robots.txt and llms.txt itself, so nothing is written to the site's files."
       >
         {save.error && <p className="border-b px-4 py-3 text-sm text-destructive">{save.error.message}</p>}
         <div className="px-4 py-3 text-sm font-medium">Site verification</div>
@@ -357,16 +357,6 @@ export function ToolsTab(props: { site: SiteSummary }) {
           />
         )}
         <LiveCheck check={data.live?.llms} dirty={dirty} />
-      </Section>
-
-      <Section
-        title="IndexNow"
-        hint="Tells Bing, Yandex and other search engines that use it the moment a page is published, changed or removed, so they do not wait to find it. Google does not use IndexNow. KontrolWP makes the key and answers for its file."
-      >
-        <label className="flex cursor-pointer items-center gap-3 px-4 py-3">
-          <p className="min-w-0 flex-1 text-sm font-medium">Notify search engines when content changes</p>
-          <Switch checked={draft.indexnow} onCheckedChange={(value) => set("indexnow", value)} />
-        </label>
       </Section>
       </TwoColumns>
     </>

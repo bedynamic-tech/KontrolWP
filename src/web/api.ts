@@ -35,6 +35,8 @@ import type {
   SeoContent,
   SeoContentSettings,
   SeoPageChange,
+  IndexNow,
+  IndexNowSubmit,
   SeoTools,
   Snippets,
   SnippetsSettings,
@@ -555,6 +557,9 @@ export const removeRobotsFile = (siteId: number) =>
   request<SeoTools>(`/sites/${siteId}/seo/tools/remove-robots-file`, { method: "POST" });
 export const saveSeoTools = (siteId: number, settings: SeoToolsSettings) =>
   request<SeoTools>(`/sites/${siteId}/seo/tools`, { method: "PUT", json: settings });
+export const fetchIndexNow = (siteId: number) => request<IndexNow>(`/sites/${siteId}/seo/indexnow`);
+export const submitIndexNow = (siteId: number, submit: IndexNowSubmit) =>
+  request<IndexNow>(`/sites/${siteId}/seo/indexnow`, { method: "POST", json: submit });
 export const fetchSeoContent = (siteId: number) => request<SeoContent>(`/sites/${siteId}/seo/content`);
 export const saveSeoContent = (siteId: number, settings: SeoContentSettings) =>
   request<SeoContent>(`/sites/${siteId}/seo/content`, { method: "PUT", json: settings });

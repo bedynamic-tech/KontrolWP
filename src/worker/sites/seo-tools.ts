@@ -1,6 +1,6 @@
 import { REST_NAMESPACE } from "../../shared/protocol.ts";
-import { compareVersions, ROBOTS_FILE_REMOVE_SINCE, SEO_TOOLS_SINCE } from "../../shared/plugin-version.ts";
-import type { SeoFileCheck, SeoTools, SeoToolsSettings, SiteSummary } from "../../shared/types.ts";
+import { compareVersions, INDEXNOW_SUBMIT_SINCE, ROBOTS_FILE_REMOVE_SINCE, SEO_TOOLS_SINCE } from "../../shared/plugin-version.ts";
+import type { IndexNow, IndexNowSubmit, SeoFileCheck, SeoTools, SeoToolsSettings, SiteSummary } from "../../shared/types.ts";
 import { cachedRead, clearContentCache } from "../content-cache.ts";
 import { callSite, SiteRequestError, type SiteCredentials } from "./client.ts";
 import { SeoError } from "./seo.ts";
@@ -98,4 +98,30 @@ export async function removeRobotsFile(env: Env, site: SiteSummary, credentials:
   const saved = await call<SeoTools>(creds, "/seo/tools/remove-robots-file", {});
   await clearContentCache(env.DB, site.id);
   return withLiveChecks(saved);
+}
+
+function requireIndexNow(site: SiteSummary, credentials: SiteCredentials | null): SiteCredentials {
+  const creds = requireSupported(site, credentials);
+  if (compareVersions(site.plugin_version ?? "", INDEXNOW_SUBMIT_SINCE) < 0) {
+    throw new SeoError(
+      `Submitting pages needs KontrolWP Connect ${INDEXNOW_SUBMIT_SINCE} or later. It updates automatically; select Sync now to check.`,
+      400,
+    );
+  }
+  return creds;
+}
+
+/** The latest IndexNow submissions, never cached since the site adds to them itself, and whether the key file is served. */
+export async function siteIndexNow(site: SiteSummary, credentials: SiteCredentials | null): Promise<IndexNow> {
+  const data = await call<IndexNow>(requireIndexNow(site, credentials), "/seo/indexnow", {});
+  return data.key_url ? { ...data, live: await probeFile(data.key_url) } : data;
+}
+
+/** Tell the search engines that use IndexNow about some of the site's pages, or all of them, now. */
+export async function submitIndexNow(
+  site: SiteSummary,
+  credentials: SiteCredentials | null,
+  submit: IndexNowSubmit,
+): Promise<IndexNow> {
+  return call<IndexNow>(requireIndexNow(site, credentials), "/seo/indexnow/submit", submit);
 }

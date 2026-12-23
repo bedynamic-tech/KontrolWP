@@ -10,6 +10,7 @@ delete_option( 'kontrolwp_connect_redirects_db' );
 delete_option( 'kontrolwp_connect_redirects_state' );
 delete_option( 'kontrolwp_connect_seo_tools' );
 delete_option( 'kontrolwp_connect_seo_tools_texts' );
+delete_option( 'kontrolwp_connect_indexnow_log' );
 delete_option( 'kontrolwp_connect_seo_content' );
 delete_option( 'kontrolwp_connect_snippets' );
 delete_option( 'kontrolwp_connect_snippets_active' );
