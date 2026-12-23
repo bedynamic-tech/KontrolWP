@@ -12,6 +12,7 @@ import { runScheduledSeoScans } from "./sites/seo-audit.ts";
 import { runScheduledFeedRefresh } from "./sites/vulnerabilities.ts";
 import { testSite } from "./sites/performance.ts";
 import { getSite } from "./sites/store.ts";
+import { runScheduledIndexNow } from "./sites/static-indexnow.ts";
 import { runScheduledUptime, runUptimeMessage } from "./sites/uptime.ts";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -32,6 +33,7 @@ export default {
           runScheduledUptime(env, Math.floor(controller.scheduledTime / 1000)),
           synced ? 0 : runScheduledScans(env),
           synced ? 0 : runScheduledSeoScans(env),
+          synced ? 0 : runScheduledIndexNow(env),
         ]);
       }),
     );

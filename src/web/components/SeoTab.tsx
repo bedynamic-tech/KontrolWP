@@ -33,6 +33,7 @@ import { MigrateTab } from "./MigrateTab";
 import { NotFoundTab, RedirectsTab } from "./RedirectsTab";
 import { SeoContentTab } from "./SeoContentTab";
 import { InstantIndexingTab } from "./InstantIndexing";
+import { SeoAuditTab } from "./SeoAuditTab";
 import { ToolsTab } from "./ToolsTab";
 import { Spinner } from "./Spinner";
 import { EmptyRow, Section } from "./Section";
@@ -1348,6 +1349,12 @@ export const SEO_VIEWS = [
   { value: "migrate", label: "Import" },
 ];
 
+/** A static site's SEO tab opens on its health check; "settings" is the first view of every site's SEO tab. */
+const STATIC_SEO_VIEWS = [
+  { value: "settings", label: "Health check" },
+  { value: "indexing", label: "Instant indexing" },
+];
+
 /**
  * The SEO views this site has. Redirects, the 404 log, Content, Instant indexing and Tools belong to KontrolWP SEO,
  * so they are hidden until SEO Management is on. Import stays: it is how a site brings another
@@ -1360,6 +1367,7 @@ export function useSeoViews(site: SiteSummary | undefined) {
     queryFn: () => fetchSeo(site!.id),
     enabled: !!site && site.kind !== "static" && compareVersions(site.plugin_version ?? "0", SEO_SINCE) >= 0,
   });
+  if (site?.kind === "static") return STATIC_SEO_VIEWS;
   return seo.data?.settings.enabled ? SEO_VIEWS : SEO_VIEWS.filter((item) => !SEO_NEEDS_SEO.includes(item.value));
 }
 
@@ -1379,6 +1387,7 @@ export function SeoTab(props: { site: SiteSummary; view: string; onView: (view: 
     case "migrate":
       return <MigrateTab site={props.site} />;
     default:
+      if (props.site.kind === "static") return <SeoAuditTab site={props.site} />;
       return <SeoSettingsPanel site={props.site} onMigrate={() => props.onView("migrate")} />;
   }
 }

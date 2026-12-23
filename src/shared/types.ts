@@ -414,6 +414,8 @@ export interface SiteSitemap {
   total: number;
   /** The site lists more pages than KontrolWP keeps. */
   truncated: boolean;
+  /** Some of the site's sitemap files could not be read, so pages are missing. */
+  partial?: boolean;
   error: string | null;
 }
 
@@ -1242,6 +1244,10 @@ export interface IndexNowSubmission {
 }
 
 export interface IndexNow {
+  /** Static sites only: whether it is switched on. WordPress sites keep the switch in their SEO tools settings. */
+  enabled?: boolean;
+  /** Static sites only: what the key file must hold. */
+  key?: string;
   /** Why nothing can be submitted right now; empty when it can. */
   blocked: string;
   /** The key file search engines check, while submitting is possible. */

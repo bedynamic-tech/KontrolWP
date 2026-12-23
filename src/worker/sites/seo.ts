@@ -76,8 +76,8 @@ function emptyLocation(): SeoLocation {
 }
 
 export class SeoError extends Error {
-  readonly status: 400 | 502;
-  constructor(message: string, status: 400 | 502) {
+  readonly status: 400 | 409 | 429 | 502;
+  constructor(message: string, status: 400 | 409 | 429 | 502) {
     super(message);
     this.status = status;
   }

@@ -127,11 +127,13 @@ export async function readSitemap(siteUrl: string, fetcher: typeof fetch = fetch
     };
     add(root.pages);
     const children = root.sitemaps.filter(own).slice(0, MAX_SITEMAPS);
+    let partial = root.sitemaps.length > MAX_SITEMAPS;
     for (const child of children) {
       if (pages.size >= MAX_PAGES) break;
       const childXml = await get(child, fetcher);
       const parsed = childXml ? parseSitemap(childXml) : null;
       if (parsed) add(parsed.pages);
+      else partial = true;
     }
     const all = [...pages.values()];
     return {
@@ -139,6 +141,7 @@ export async function readSitemap(siteUrl: string, fetcher: typeof fetch = fetch
       items: all.slice(0, MAX_PAGES),
       total: all.length,
       truncated: all.length > MAX_PAGES,
+      ...(partial ? { partial } : {}),
       error: null,
     };
   }
