@@ -1241,6 +1241,8 @@ export interface IndexNowSubmission {
   url: string;
   /** IndexNow's HTTP answer, 0 when it could not be reached, null when the site did not wait for it. */
   status: number | null;
+  /** The search engine that took it when the shared IndexNow address would not. */
+  via?: string;
 }
 
 export interface IndexNow {

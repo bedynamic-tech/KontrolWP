@@ -16,16 +16,27 @@ import { fakeD1, migrations } from "./helpers/d1.mjs";
 
 const site = { id: 1, url: "https://docs.test" };
 
+const REFUSING = {
+  "yandex.com": 429,
+  "search.seznam.cz": 429,
+  "indexnow.yep.com": 429,
+  "searchadvisor.naver.com": 429,
+};
+
 /** A static site with a sitemap, and IndexNow, both answering from `state`. */
 async function setup(t) {
   const db = fakeD1();
   await applyMigrations(db, migrations);
   db.sqlite.exec("INSERT INTO sites (id, kind, name, url, secret) VALUES (1, 'static', 'Docs', 'https://docs.test', '')");
-  const state = { pages: { "/": "1", "/a": "1", "/b": "1" }, file: null, status: 200, sent: [], sitemapStatus: 200 };
+  const state = { pages: { "/": "1", "/a": "1", "/b": "1" }, file: null, status: 200, sent: [], sitemapStatus: 200, others: { ...REFUSING }, tried: [] };
   const real = globalThis.fetch;
   t.after(() => (globalThis.fetch = real));
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input);
+    if (state.others[url.hostname]) {
+      state.tried.push(url.hostname);
+      return new Response("", { status: state.others[url.hostname] });
+    }
     if (url.hostname === "api.indexnow.org") {
       state.sent.push(JSON.parse(init.body));
       if (state.status === 0) throw new Error("down");
@@ -146,4 +157,28 @@ test("only addresses on the site count, with or without www", () => {
   assert.equal(ownAddress("https://www.docs.test/x", site.url), "https://www.docs.test/x");
   for (const bad of ["https://b.test/", "//b.test/x", "https://u@docs.test/", "https://docs.test:8443/", "javascript:1", "https://docs.test.b.test/"])
     assert.equal(ownAddress(bad, site.url), null, bad);
+});
+
+test("a busy IndexNow address is passed over for one that accepts", async (t) => {
+  const { env, state } = await setup(t);
+  state.addFile();
+  state.status = 429;
+  state.others["search.seznam.cz"] = 200;
+  let [entry] = (await submitStaticIndexNow(env, site, { urls: ["/a"] })).log;
+  assert.equal(entry.status, 200);
+  assert.equal(entry.via, "Seznam");
+  assert.deepEqual(state.tried, ["yandex.com", "search.seznam.cz"]);
+
+  state.others["search.seznam.cz"] = 403;
+  [entry] = (await submitStaticIndexNow(env, site, { urls: ["/a"] })).log;
+  assert.equal(entry.status, 429);
+  assert.equal("via" in entry, false);
+});
+
+test("a refusal of the submission itself is not sent elsewhere", async (t) => {
+  const { env, state } = await setup(t);
+  state.addFile();
+  state.status = 422;
+  assert.equal((await submitStaticIndexNow(env, site, { urls: ["/a"] })).log[0].status, 422);
+  assert.deepEqual(state.tried, []);
 });

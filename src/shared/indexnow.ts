@@ -21,7 +21,7 @@ export function indexNowResult(status: number | null): { ok: boolean; text: stri
     case 422:
       return { ok: false, text: "Refused: the addresses do not match the site." };
     case 429:
-      return { ok: false, text: "Refused: too many submissions. Try again later." };
+      return { ok: false, text: "Refused: IndexNow is limiting submissions from this server. Try again later." };
     default:
       return { ok: false, text: `IndexNow answered with status ${status}.` };
   }

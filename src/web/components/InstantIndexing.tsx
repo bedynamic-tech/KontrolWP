@@ -119,6 +119,7 @@ function SubmitPages(props: { site: SiteSummary }) {
                 </p>
                 <p className={`text-xs ${result.ok ? "text-muted-foreground" : "text-destructive"}`}>
                   {timeAgo(entry.at)}, {entry.auto ? "automatic" : "from KontrolWP"}. {result.text}
+                  {entry.via && ` Sent through ${entry.via}, which shares it with the others.`}
                 </p>
               </li>
             );

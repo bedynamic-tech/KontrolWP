@@ -2,7 +2,20 @@ import type { IndexNow, IndexNowSubmission, IndexNowSubmit, SeoFileCheck, SiteSu
 import { SeoError } from "./seo.ts";
 import { readSitemap } from "./sitemap.ts";
 
-const ENDPOINT = "https://api.indexnow.org/indexnow";
+/**
+ * Where to submit, tried in order until one accepts. Each shares what it gets
+ * with every IndexNow search engine. The shared address comes first, but it
+ * limits by sender, and a Worker sends from addresses it shares with every
+ * other Cloudflare customer, so it can refuse a site's very first submission.
+ * Bing is left out: it refuses Workers in the same way.
+ */
+const ENDPOINTS: [url: string, name: string | null][] = [
+  ["https://api.indexnow.org/indexnow", null],
+  ["https://yandex.com/indexnow", "Yandex"],
+  ["https://search.seznam.cz/indexnow", "Seznam"],
+  ["https://indexnow.yep.com/indexnow", "Yep"],
+  ["https://searchadvisor.naver.com/indexnow", "Naver"],
+];
 const LOG_SIZE = 20;
 /** Submitting every page is for site-wide changes, not something to repeat. */
 const ALL_GAP = 10 * 60;
@@ -79,6 +92,34 @@ async function checkKeyFile(siteUrl: string, key: string): Promise<SeoFileCheck>
     : { ok: false, detail: "The file is there, but it does not hold the key." };
 }
 
+const accepted = (status: number | null) => status === 200 || status === 202;
+/** Not taking submissions right now, which says nothing about the addresses sent. */
+const busy = (status: number | null) => status === 0 || status === 429 || (status ?? 0) >= 500;
+
+/** One request to IndexNow. Unless an endpoint accepts it, the first one's answer stands. */
+async function post(body: string): Promise<{ status: number; via: string | null }> {
+  let first: number | null = null;
+  for (const [url, via] of ENDPOINTS) {
+    let status: number;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8", "User-Agent": "KontrolWP" },
+        body,
+        signal: AbortSignal.timeout(10_000),
+      });
+      await response.body?.cancel();
+      status = response.status;
+    } catch {
+      status = 0;
+    }
+    if (accepted(status)) return { status, via };
+    first ??= status;
+    if (!busy(first)) break;
+  }
+  return { status: first ?? 0, via: null };
+}
+
 /** Send addresses to IndexNow, one request per host since each must name its own. Returns the entry for the list. */
 async function send(key: string, urls: string[], auto: boolean): Promise<IndexNowSubmission> {
   const hosts = new Map<string, string[]>();
@@ -87,24 +128,14 @@ async function send(key: string, urls: string[], auto: boolean): Promise<IndexNo
     hosts.set(origin, [...(hosts.get(origin) ?? []), url]);
   }
   let status = 200;
+  let via: string | null = null;
   for (const [origin, urlList] of hosts) {
-    let answer: number;
-    try {
-      const response = await fetch(ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=utf-8", "User-Agent": "KontrolWP" },
-        body: JSON.stringify({ host: new URL(origin).host, key, keyLocation: keyUrl(origin, key), urlList }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      await response.body?.cancel();
-      answer = response.status;
-    } catch {
-      answer = 0;
-    }
+    const answer = await post(JSON.stringify({ host: new URL(origin).host, key, keyLocation: keyUrl(origin, key), urlList }));
+    via ??= answer.via;
     // One entry covers them all, so it shows a refusal over an acceptance.
-    if (status === 200 || (status === 202 && answer !== 200)) status = answer;
+    if (status === 200 || (status === 202 && answer.status !== 200)) status = answer.status;
   }
-  return { at: seconds(), auto, count: urls.length, url: urls[0], status };
+  return { at: seconds(), auto, count: urls.length, url: urls[0], status, ...(via && accepted(status) ? { via } : {}) };
 }
 
 const withEntry = (row: Row, entry: IndexNowSubmission) =>
@@ -172,10 +203,9 @@ export async function submitStaticIndexNow(env: Env, site: Site, submit: IndexNo
   if (!live.ok) throw new SeoError(`Search engines need the key file first. ${live.detail}`, 409);
 
   const entry = await send(row.key, [...new Set(urls)], false);
-  const accepted = entry.status === 200 || entry.status === 202;
   const log = withEntry(row, entry);
   await env.DB.prepare("UPDATE static_indexnow SET log = ?, all_at = ? WHERE site_id = ?")
-    .bind(log, all && accepted ? entry.at : row.all_at, site.id)
+    .bind(log, all && accepted(entry.status) ? entry.at : row.all_at, site.id)
     .run();
   return { ...view(site, { ...row, log }), live };
 }
@@ -223,7 +253,7 @@ export async function checkStaticIndexNow(env: Env, site: Site): Promise<void> {
     if (!(await checkKeyFile(site.url, row.key)).ok) return;
     const entry = await send(row.key, changes, true);
     log = withEntry(row, entry);
-    if (entry.status === 0 || entry.status === 429 || (entry.status ?? 0) >= 500) {
+    if (busy(entry.status)) {
       await env.DB.prepare("UPDATE static_indexnow SET log = ? WHERE site_id = ?").bind(log, site.id).run();
       return;
     }
